@@ -4,9 +4,10 @@
 export const IMPOSTO_NF_PCT = 11.33
 
 // Split fixo do fechamento de mês para dentista que NÃO participa do rateio:
-// do total de receitas do dentista no mês, 50% fica com ele, 20 p.p. vão
-// para Marco Bianchini, e os 30 p.p. restantes formam um pool dividido
-// igualmente entre os dentistas participantes do rateio ativos.
+// do total limpo do dentista no mês (Celos líquido + particular − imposto −
+// laboratório), 50% fica com ele e 50% com a clínica. Da metade da clínica,
+// 20% vão para Marco Bianchini e 30% formam um pool dividido igualmente
+// entre os dentistas participantes do rateio ativos.
 export const RATEIO_DENTISTA_PCT = 50
 export const RATEIO_MARCO_PCT = 20
 export const RATEIO_PARTICIPANTES_PCT = 30

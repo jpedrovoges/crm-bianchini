@@ -117,12 +117,19 @@ export function despesasDoDentista(lancamentos: LancamentoCalc[], dentistaId: st
 // ── Branch A: dentista NÃO participa do rateio ──
 export type ResultadoBranchA = {
   totalReceitas: number
-  // Imposto (11,33%) e laboratório do mês (informado na hora de fechar,
-  // pago direto pelo dentista) saem do total antes do 50/20/30.
+  // Celos (forma 'Convênio') já é gravado líquido do imposto pela
+  // importação (ImportarCelos), então o imposto (11,33%) só incide sobre o
+  // particular. O laboratório do mês (informado na hora de fechar) sai do
+  // total limpo antes do split. Opcionais: snapshots antigos não têm.
+  totalCelos?: number
+  totalParticular?: number
   impostoNF: number
   totalLaboratorio: number
   baseRateio: number
   valorDentista: number
+  // Metade da clínica (base − parte do dentista), de onde saem os 20% do
+  // Marco e os 30% do pool dos participantes.
+  parteClinica?: number
   valorMarco20pct: number
   poolParticipantes30pct: number
   despesas: LancamentoCalc[]
@@ -133,14 +140,17 @@ export type ResultadoBranchA = {
 }
 
 export function calcularBranchA(dentistaId: string, lancamentos: LancamentoCalc[], laboratorio = 0): ResultadoBranchA {
-  const totalReceitas = round2(
-    lancamentos.filter(l => l.tipo === 'receita' && l.dentista_id === dentistaId).reduce((s, l) => s + l.valor, 0)
-  )
+  const receitas = lancamentos.filter(l => l.tipo === 'receita' && l.dentista_id === dentistaId)
+  const totalCelos = round2(receitas.filter(l => l.forma === 'Convênio').reduce((s, l) => s + l.valor, 0))
+  const totalParticular = round2(receitas.filter(l => l.forma !== 'Convênio').reduce((s, l) => s + l.valor, 0))
+  const totalReceitas = round2(totalCelos + totalParticular)
   const totalLaboratorio = round2(laboratorio)
-  const { imposto: impostoNF, base: baseRateio } = baseLiquida(totalReceitas, totalLaboratorio)
+  const impostoNF = round2(totalParticular * IMPOSTO_NF_PCT / 100)
+  const baseRateio = round2(Math.max(0, totalReceitas - impostoNF - totalLaboratorio))
   const valorDentista = round2(baseRateio * RATEIO_DENTISTA_PCT / 100)
-  const valorMarco20pct = round2(baseRateio * RATEIO_MARCO_PCT / 100)
-  const poolParticipantes30pct = round2(baseRateio * RATEIO_PARTICIPANTES_PCT / 100)
+  const parteClinica = round2(baseRateio - valorDentista)
+  const valorMarco20pct = round2(parteClinica * RATEIO_MARCO_PCT / 100)
+  const poolParticipantes30pct = round2(parteClinica * RATEIO_PARTICIPANTES_PCT / 100)
 
   const despesas = despesasDoDentista(lancamentos, dentistaId)
   const totalDespesas = round2(despesas.reduce((s, l) => s + l.valor, 0))
@@ -148,7 +158,7 @@ export function calcularBranchA(dentistaId: string, lancamentos: LancamentoCalc[
   const metadeDespesaMarco = teveDespesa ? round2(totalDespesas / 2) : 0
   const totalAAcertar = round2(valorDentista - metadeDespesaMarco)
 
-  return { totalReceitas, impostoNF, totalLaboratorio, baseRateio, valorDentista, valorMarco20pct, poolParticipantes30pct, despesas, totalDespesas, teveDespesa, metadeDespesaMarco, totalAAcertar }
+  return { totalReceitas, totalCelos, totalParticular, impostoNF, totalLaboratorio, baseRateio, valorDentista, parteClinica, valorMarco20pct, poolParticipantes30pct, despesas, totalDespesas, teveDespesa, metadeDespesaMarco, totalAAcertar }
 }
 
 // Laboratório informado por dentista no fechamento do mês (dentistaId → R$).

@@ -16,7 +16,7 @@ export default function FechamentoBreakdown({ resultado }: { resultado: Fechamen
 function BreakdownBranchA({ r }: { r: Extract<FechamentoMensalResultado, { tipo: 'branchA' }> }) {
   return (
     <div className="flex flex-col gap-6">
-      <p className="card-sub">Dentista não participa do rateio — split fixo sobre o total de receitas do mês, descontados o imposto (11,33%) e o laboratório.</p>
+      <p className="card-sub">Dentista não participa do rateio — 50% do total limpo (Celos já líquido + particular − 11,33% de imposto − laboratório) fica com ele; da metade da clínica saem 20% pro Marco e 30% pro pool do rateio.</p>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="card-p5">
@@ -24,7 +24,8 @@ function BreakdownBranchA({ r }: { r: Extract<FechamentoMensalResultado, { tipo:
           <p className="card-value text-receita">R$ {fmt(r.totalReceitas)}</p>
           {r.baseRateio !== undefined && (
             <p className="card-sub">
-              − R$ {fmt(r.impostoNF)} de imposto
+              {r.totalCelos !== undefined && `Celos R$ ${fmt(r.totalCelos)} (já líquido) + particular R$ ${fmt(r.totalParticular ?? 0)} `}
+              − R$ {fmt(r.impostoNF)} de imposto{r.totalCelos !== undefined ? ' do particular' : ''}
               {(r.totalLaboratorio ?? 0) > 0 ? ` − R$ ${fmt(r.totalLaboratorio)} de laboratório` : ''}
               {' '}= base R$ {fmt(r.baseRateio)}
             </p>
@@ -37,11 +38,14 @@ function BreakdownBranchA({ r }: { r: Extract<FechamentoMensalResultado, { tipo:
         <div className="card-p5">
           <p className="card-label">Marco Bianchini (20%)</p>
           <p className="card-value">R$ {fmt(r.valorMarco20pct)}</p>
+          {r.parteClinica !== undefined && <p className="card-sub">20% dos R$ {fmt(r.parteClinica)} da clínica</p>}
         </div>
         <div className="card-p5">
           <p className="card-label">Pool do rateio (30%)</p>
           <p className="card-value">R$ {fmt(r.poolParticipantes30pct)}</p>
-          <p className="card-sub">Dividido entre os participantes do rateio</p>
+          <p className="card-sub">
+            {r.parteClinica !== undefined ? `30% dos R$ ${fmt(r.parteClinica)} da clínica, dividido` : 'Dividido'} entre os participantes do rateio
+          </p>
         </div>
       </div>
 
