@@ -8,9 +8,9 @@ import { formatarNome, formatarCpf } from '@/lib/formatarNome'
 const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']
 const DIAS_SEMANA = ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb']
 const FORMAS = ['Pix', 'Dinheiro', 'Cartão Crédito', 'Cartão Débito', 'Convênio', 'Elo Saúde', 'Boleto']
-// "Salário" só existe pra despesa geral (sem dentista responsável). É
-// retroativo: lançado no dia 05 do mês seguinte, mas cai no rateio /
-// Despesas Comuns do mês anterior (ver competenciaSalario()).
+// "Salário" só existe pra despesa do Rateio (sem dentista responsável). É
+// retroativo: pago no começo do mês seguinte, mas cai no Rateio do mês
+// anterior (ver competenciaSalario()).
 const FORMA_SALARIO = 'Salário'
 const FORMAS_DESPESA = [...FORMAS, FORMA_SALARIO]
 
@@ -1304,7 +1304,7 @@ export default function MovimentoDiarioPage() {
                     const [ca, cm] = competenciaSalario(toISO(ano, mes, diaSelecionado)).split('-').map(Number)
                     return (
                       <p className="text-xs mt-1.5" style={{ color: 'var(--text-3)' }}>
-                        Salário é retroativo — entra no rateio / Despesas Comuns de {MESES[cm - 1]}/{ca}.
+                        Salário é retroativo — entra no Rateio de {MESES[cm - 1]}/{ca}.
                       </p>
                     )
                   })()}
@@ -1446,7 +1446,7 @@ export default function MovimentoDiarioPage() {
                       return { ...next, descricao: computeDescricao(next) }
                     })}
                     className="form-select">
-                    <option value="">— Sem dentista (despesa geral) —</option>
+                    <option value="">— Sem dentista (Rateio) —</option>
                     {listaDentistas.map(d => <option key={d.id} value={d.id}>{d.nome}</option>)}
                   </select>
                   {form.dentista_responsavel_id && (

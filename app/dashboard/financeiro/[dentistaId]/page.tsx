@@ -69,6 +69,7 @@ type DespesaResponsavel = {
   descricao: string
   valor: number
   forma: string
+  data_efetiva: string | null
 }
 
 function fmt(v: number) {
@@ -168,6 +169,7 @@ export default function DentistaFinanceiroPage() {
   const [editDespesa, setEditDespesa]         = useState<{ id: string; descricao: string; valor: string; data: string } | null>(null)
   const [salvandoDespesa, setSalvandoDespesa] = useState(false)
   const [confirmandoDespId, setConfirmandoDespId] = useState<string | null>(null)
+  const [erroDespesa, setErroDespesa]         = useState<string | null>(null)
 
   // Fechamento do mês (aviso pro dentista quando o admin/gestor já fechou)
   const [fechamento, setFechamento] = useState<FechamentoRegistro | null>(null)
@@ -272,12 +274,20 @@ export default function DentistaFinanceiroPage() {
   useEffect(() => {
     const inicio = periodo === 'mes' ? toISO(ano, mes, 1) : `${ano}-01-01`
     const fim    = periodo === 'mes' ? toISO(ano, mes, new Date(ano, mes + 1, 0).getDate()) : `${ano}-12-31`
+    // Mesmo critério do fechamento (lib/fechamentoMensal): conta pela data
+    // efetiva, então busca com folga antes do início e filtra em memória.
     supabase.from('lancamentos')
-      .select('id, data, descricao, valor, forma')
+      .select('id, data, descricao, valor, forma, data_efetiva')
       .eq('dentista_responsavel_id', dentistaId)
       .eq('tipo', 'despesa')
-      .gte('data', inicio).lte('data', fim)
-      .then(({ data }) => { if (data) setDespesasResponsavel(data as DespesaResponsavel[]) })
+      .gte('data', addDias(inicio, -62)).lte('data', fim)
+      .order('data', { ascending: false })
+      .then(({ data }) => {
+        if (data) setDespesasResponsavel((data as DespesaResponsavel[]).filter(d => {
+          const ef = dataEfetiva(d)
+          return ef >= inicio && ef <= fim
+        }))
+      })
   }, [dentistaId, mes, ano, periodo, refreshKey])
 
   function mesAnterior() { if (mes === 0) { setMes(11); setAno(a => a - 1) } else setMes(m => m - 1) }
@@ -290,19 +300,22 @@ export default function DentistaFinanceiroPage() {
     const valor = parseFloat(editDespesa.valor.replace(',', '.'))
     if (!editDespesa.descricao.trim() || !Number.isFinite(valor) || valor <= 0 || !editDespesa.data) return
     setSalvandoDespesa(true)
+    setErroDespesa(null)
     const { error } = await supabase.from('lancamentos')
       .update({ descricao: editDespesa.descricao.trim(), valor, data: editDespesa.data })
       .eq('id', editDespesa.id)
     setSalvandoDespesa(false)
-    if (error) return
+    if (error) { setErroDespesa('Não foi possível salvar a despesa. Tente novamente.'); return }
     setEditDespesa(null)
     setRefreshKey(k => k + 1)
   }
 
   async function excluirDespesa(id: string) {
-    await supabase.from('lancamentos').delete().eq('id', id)
-    setDespesasResponsavel(prev => prev.filter(d => d.id !== id))
+    setErroDespesa(null)
+    const { error } = await supabase.from('lancamentos').delete().eq('id', id)
     setConfirmandoDespId(null)
+    if (error) { setErroDespesa('Não foi possível excluir a despesa. Tente novamente.'); return }
+    setDespesasResponsavel(prev => prev.filter(d => d.id !== id))
     setRefreshKey(k => k + 1)
   }
 
@@ -641,6 +654,9 @@ export default function DentistaFinanceiroPage() {
                 {despesasResponsavel.length > 0 && (
                   <div className="mt-5">
                     <h3 className="widget-title">Despesas Atribuídas</h3>
+                    {erroDespesa && (
+                      <p className="text-xs mb-2" style={{ color: 'rgb(248 113 113)' }}>{erroDespesa}</p>
+                    )}
                     <div className="flex flex-col gap-2">
                       {despesasResponsavel.map(d => {
                         const [a, m, dia] = d.data.split('-')

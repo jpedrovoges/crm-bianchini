@@ -137,7 +137,7 @@ function BreakdownMarco({ r }: { r: Extract<FechamentoMensalResultado, { tipo: '
     <div className="flex flex-col gap-6">
       <p className="card-sub">
         Marco Bianchini: tudo que entra (receitas em nome dele, comissões, rateio dos
-        não-participantes + pagamentos dos demais participantes) somado, e tudo que sai (despesas gerais do rateio + outras despesas
+        não-participantes + pagamentos dos demais participantes) somado, e tudo que sai (despesas do rateio + outras despesas
         atribuídas a ele no mês) somado.
       </p>
 
@@ -164,7 +164,7 @@ function BreakdownMarco({ r }: { r: Extract<FechamentoMensalResultado, { tipo: '
       <ListaContribuicoes titulo="Pagamentos à clínica de outros participantes do rateio" itens={r.deDiagrama3PagamentosClinica} />
 
       <h2 className="widget-title">Saídas</h2>
-      <ListaDespesas titulo="Despesas Gerais (rateio)" itens={r.despesasGerais} total={r.totalDespesasGerais} />
+      <ListaDespesas titulo="Despesas do Rateio" itens={r.despesasGerais} total={r.totalDespesasGerais} />
       <ListaDespesas titulo="Outras Despesas" itens={r.outrasDespesas} total={r.totalOutrasDespesas} />
     </div>
   )
@@ -217,7 +217,7 @@ function BreakdownDiagrama2({ r }: { r: Extract<FechamentoMensalResultado, { tip
         </div>
       </div>
 
-      <ListaDespesas titulo="Despesas Gerais (rateio)" itens={r.despesasGerais} total={r.totalDespesasGerais} />
+      <ListaDespesas titulo="Despesas do Rateio" itens={r.despesasGerais} total={r.totalDespesasGerais} />
       <ListaDespesas titulo="Outras Despesas" itens={r.outrasDespesas} total={r.totalOutrasDespesas} />
 
       <div className="card-p5">

@@ -35,6 +35,11 @@ function addDiasISO(dataISO: string, dias: number) {
   return toISO(dt.getFullYear(), dt.getMonth(), dt.getDate())
 }
 
+// Descrição dos lançamentos 'Interno' gerados pelo "Fechar Mês". O nome
+// antigo continua reconhecido pra achar fechamentos feitos antes da troca.
+const descFechamento       = (mes: number, ano: number) => `Rateio - ${MESES[mes]}/${ano}`
+const descFechamentoAntiga = (mes: number, ano: number) => `Despesas Comuns - ${MESES[mes]}/${ano}`
+
 const formVazio = { descricao: '', valor: '', dia_vencimento: '', categoria_id: '' }
 const lancVazio = { valor: '', forma: 'Boleto', data: '' }
 
@@ -62,6 +67,10 @@ export default function DespesasComuns() {
 
   const [confirmandoFechamento, setConfirmandoFechamento] = useState(false)
   const [fechando, setFechando] = useState(false)
+  // Lançamentos 'Interno' de um "Fechar Mês" já feito neste mês (refazer
+  // substitui esses, em vez de duplicar o rateio).
+  const [fechamentoIds, setFechamentoIds] = useState<string[]>([])
+  const [erroFechamento, setErroFechamento] = useState<string | null>(null)
 
   useEffect(() => {
     Promise.all([
@@ -101,14 +110,22 @@ export default function DespesasComuns() {
         .is('despesa_comum_id', null)
         .gte('data', inicio).lte('data', fimBusca)
         .order('data', { ascending: false }),
-    ]).then(([{ data: lanc }, { data: av }]) => {
+      supabase.from('lancamentos')
+        .select('id')
+        .eq('tipo', 'despesa').eq('forma', 'Interno').eq('data', fim)
+        .in('descricao', [descFechamento(mes, ano), descFechamentoAntiga(mes, ano)]),
+    ]).then(([{ data: lanc }, { data: av }, { data: fech }]) => {
       if (lanc) setLancamentos((lanc as LancRef[]).filter(naCompetencia))
       if (av)   setAvulsas((av as LancAvulsa[]).filter(naCompetencia))
+      setFechamentoIds((fech ?? []).map(f => f.id as string))
     })
   }, [mes, ano])
 
-  function mesAnterior() { if (mes === 0) { setMes(11); setAno(a => a - 1) } else setMes(m => m - 1) }
-  function proximoMes()  { if (mes === 11) { setMes(0); setAno(a => a + 1) } else setMes(m => m + 1) }
+  // Limpa já na troca: ids do mês anterior não podem ser apagados por um
+  // "Refazer" clicado antes da busca do novo mês terminar.
+  function trocarMes() { setConfirmandoFechamento(false); setErroFechamento(null); setFechamentoIds([]) }
+  function mesAnterior() { trocarMes(); if (mes === 0) { setMes(11); setAno(a => a - 1) } else setMes(m => m - 1) }
+  function proximoMes()  { trocarMes(); if (mes === 11) { setMes(0); setAno(a => a + 1) } else setMes(m => m + 1) }
 
   async function toggleParticipacao(d: Dentista) {
     const novo = !d.participa_despesas_comuns
@@ -127,6 +144,8 @@ export default function DespesasComuns() {
   })).filter(c => c.itens.length > 0)
 
   const totalAvulsas = avulsas.reduce((s, l) => s + l.valor, 0)
+  const totalLancado = lancamentos.reduce((s, l) => s + l.valor, 0)
+  const jaFechado    = fechamentoIds.length > 0
 
   const totalPorDentista = participantes.map(d => {
     const previsto = ativas
@@ -197,24 +216,42 @@ export default function DespesasComuns() {
     setForm(formVazio); setEditId(null); setModal(false); setSalvando(false)
   }
 
+  // Distribui entre os participantes tudo que é do rateio no mês: despesas
+  // comuns cadastradas + despesas do Movimento Diário sem dentista (inclusive
+  // salário, que cai aqui pela competência). Só os lançamentos 'Interno'
+  // gerados aqui entram no fechamento de cada dentista.
   async function fecharMes() {
-    if (participantes.length === 0 || lancamentos.length === 0) return
+    if (participantes.length === 0) return
+    const totalMes = Math.round((totalLancado + totalAvulsas) * 100) / 100
+    if (totalMes === 0) return
     setFechando(true)
-    const totalMes = lancamentos.reduce((s, l) => s + l.valor, 0)
-    if (totalMes === 0) { setFechando(false); return }
+    setErroFechamento(null)
     const share     = Math.round(totalMes / nPart * 100) / 100
     const ultimoDia = new Date(ano, mes + 1, 0).getDate()
     const data      = toISO(ano, mes, ultimoDia)
-    const descricao = `Despesas Comuns - ${MESES[mes]}/${ano}`
+    const descricao = descFechamento(mes, ano)
 
-    await Promise.all(
-      participantes.map(d =>
-        supabase.from('lancamentos').insert({
-          tipo: 'despesa', descricao, valor: share,
-          forma: 'Interno', data, dentista_id: d.id,
-        })
-      )
-    )
+    if (fechamentoIds.length > 0) {
+      const { error } = await supabase.from('lancamentos').delete().in('id', fechamentoIds)
+      if (error) {
+        setErroFechamento('Não foi possível remover o fechamento anterior. Nada foi alterado.')
+        setFechando(false)
+        return
+      }
+      setFechamentoIds([])
+    }
+
+    const { data: novos, error } = await supabase.from('lancamentos')
+      .insert(participantes.map(d => ({
+        tipo: 'despesa', descricao, valor: share,
+        forma: 'Interno', data, dentista_id: d.id,
+      })))
+      .select('id')
+    if (error || !novos) {
+      setErroFechamento('Erro ao gravar o rateio. Tente fechar o mês novamente.')
+    } else {
+      setFechamentoIds(novos.map(n => n.id as string))
+    }
     setConfirmandoFechamento(false)
     setFechando(false)
   }
@@ -246,10 +283,12 @@ export default function DespesasComuns() {
               + Nova Despesa
             </button>
           )}
-          {modo === 'mensal' && lancamentos.length > 0 && nPart > 0 && (
+          {modo === 'mensal' && (lancamentos.length > 0 || avulsas.length > 0) && nPart > 0 && (
             confirmandoFechamento ? (
               <div className="flex gap-2 items-center">
-                <span className="text-xs" style={{ color: 'var(--text-3)' }}>Distribuir para {nPart} dentista(s)?</span>
+                <span className="text-xs" style={{ color: 'var(--text-3)' }}>
+                  {jaFechado ? 'Substituir o rateio já fechado' : 'Distribuir'} R$ {fmt(totalLancado + totalAvulsas)} para {nPart} dentista(s)?
+                </span>
                 <button onClick={fecharMes} disabled={fechando}
                   className="px-3 py-1.5 text-xs rounded-lg font-semibold"
                   style={{ backgroundColor: 'rgb(239 68 68 / 0.15)', color: 'rgb(248 113 113)', border: '1px solid rgb(239 68 68 / 0.4)' }}>
@@ -261,7 +300,7 @@ export default function DespesasComuns() {
               </div>
             ) : (
               <button onClick={() => setConfirmandoFechamento(true)} className="btn-secondary px-3 py-1.5 text-xs">
-                Fechar Mês
+                {jaFechado ? 'Refazer Fechamento' : 'Fechar Mês'}
               </button>
             )
           )}
@@ -277,9 +316,17 @@ export default function DespesasComuns() {
       {/* ═══ VISTA MENSAL ═══ */}
       {modo === 'mensal' && (
         <>
+          {erroFechamento && (
+            <p className="text-xs mb-4" style={{ color: 'rgb(248 113 113)' }}>{erroFechamento}</p>
+          )}
+          {jaFechado && !erroFechamento && (
+            <p className="text-xs mb-4" style={{ color: 'var(--text-3)' }}>
+              Rateio de {MESES[mes]}/{ano} já fechado. Se algo foi lançado depois (ex.: salário), use “Refazer Fechamento”.
+            </p>
+          )}
           {nPart === 0 ? (
             <div className="empty-state mb-6">
-              <p className="page-subtitle text-sm">Nenhum dentista participando das despesas comuns</p>
+              <p className="page-subtitle text-sm">Nenhum dentista participando do rateio</p>
               <button onClick={() => setModo('config')} className="btn-secondary px-3 py-1.5 text-xs mt-3">Configurar</button>
             </div>
           ) : (
@@ -298,7 +345,7 @@ export default function DespesasComuns() {
             <div className="card-p5 mb-5">
               <h2 className="widget-title">Despesas do Movimento Diário</h2>
               <p className="text-xs mb-3" style={{ color: 'var(--text-3)' }}>
-                Despesas lançadas sem dentista — já divididas entre {nPart} dentista(s).
+                Despesas lançadas sem dentista — entram no rateio entre {nPart} dentista(s) ao fechar o mês.
               </p>
               <div className="flex flex-col gap-2">
                 {avulsas.map(l => {
@@ -341,7 +388,7 @@ export default function DespesasComuns() {
 
           {porCategoria.length === 0 && avulsas.length === 0 ? (
             <div className="empty-state">
-              <p className="page-subtitle text-sm">Nenhuma despesa comum configurada</p>
+              <p className="page-subtitle text-sm">Nenhuma despesa do rateio configurada</p>
               <button onClick={() => setModo('config')} className="btn-secondary px-3 py-1.5 text-xs mt-3">Configurar</button>
             </div>
           ) : porCategoria.length > 0 ? (
@@ -422,7 +469,7 @@ export default function DespesasComuns() {
           <div className="card-p5">
             <h2 className="widget-title mb-3">Dentistas participantes</h2>
             <p className="text-xs mb-4" style={{ color: 'var(--text-3)' }}>
-              Os dentistas marcados como ON dividem todas as despesas comuns igualmente.
+              Os dentistas marcados como ON dividem todas as despesas do rateio igualmente.
             </p>
             <div className="flex flex-col gap-2">
               {dentistas.filter(d => d.ativo).map(d => (
