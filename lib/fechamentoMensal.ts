@@ -491,6 +491,23 @@ export function valorFinalFechamento(r: FechamentoMensalResultado): number {
   return r.quemPaga === 'dentista' ? -r.valor : r.valor
 }
 
+// O Supabase devolve no máximo 1000 linhas por consulta (max_rows) e corta
+// o resto sem erro. A janela do fechamento pega lançamentos de TODOS os
+// dentistas em ~5 meses, o que passa disso — então busca em páginas até
+// vir uma vazia (não assume o tamanho da página: o limite é do servidor).
+async function buscarTodasPaginas<T>(
+  pagina: (de: number, ate: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+): Promise<T[]> {
+  const TAMANHO = 1000
+  const todos: T[] = []
+  for (;;) {
+    const { data, error } = await pagina(todos.length, todos.length + TAMANHO - 1)
+    if (error) throw new Error(error.message)
+    if (!data || data.length === 0) return todos
+    todos.push(...data)
+  }
+}
+
 // `laboratorio`: valor digitado na tela de fechamento pra este dentista. Se
 // omitido, usa o que estiver gravado no fechamento dele (ou 0).
 export async function calcularFechamentoMensal(dentistaId: string, mes: number, ano: number, laboratorio?: number): Promise<FechamentoMensalResultado> {
@@ -513,13 +530,13 @@ export async function calcularFechamentoMensal(dentistaId: string, mes: number, 
   const inicioBusca = addDias(inicioMes, -62)
   const fimBusca     = addDias(fimMes, 62)
 
-  const { data: lancamentosData, error: errLanc } = await supabase
+  const todosLancamentos = await buscarTodasPaginas<LancamentoCalc>((de, ate) => supabase
     .from('lancamentos')
     .select('id, data, tipo, descricao, valor, forma, paciente_id, dentista_id, dentista_responsavel_id, data_efetiva')
     .gte('data', inicioBusca)
     .lte('data', fimBusca)
-  if (errLanc) throw new Error(errLanc.message)
-  const todosLancamentos: LancamentoCalc[] = lancamentosData ?? []
+    .order('id')
+    .range(de, ate))
 
   const lancamentos = todosLancamentos.filter(l => {
     const ef = dataEfetiva(l)
@@ -534,13 +551,14 @@ export async function calcularFechamentoMensal(dentistaId: string, mes: number, 
   const idsSet = new Set(lancamentos.map(l => l.id))
   let repasses: RepasseCalc[] = []
   if (idsSet.size > 0) {
-    const { data: repassesData, error: errRep } = await supabase
+    const repassesData = await buscarTodasPaginas<RepasseCalc & { lancamentos: unknown }>((de, ate) => supabase
       .from('repasses')
       .select('id, lancamento_id, dentista_origem_id, dentista_destino_id, valor, lancamentos!inner(data)')
       .gte('lancamentos.data', inicioBusca)
       .lte('lancamentos.data', fimBusca)
-    if (errRep) throw new Error(errRep.message)
-    repasses = (repassesData as (RepasseCalc & { lancamentos: unknown })[] ?? [])
+      .order('id')
+      .range(de, ate) as unknown as PromiseLike<{ data: (RepasseCalc & { lancamentos: unknown })[] | null; error: { message: string } | null }>)
+    repasses = repassesData
       .filter(r => idsSet.has(r.lancamento_id))
       .map(({ id, lancamento_id, dentista_origem_id, dentista_destino_id, valor }) =>
         ({ id, lancamento_id, dentista_origem_id, dentista_destino_id, valor }))
