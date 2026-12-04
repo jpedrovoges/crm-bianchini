@@ -24,6 +24,9 @@ export type LancamentoCalc = {
   dentista_id: string | null
   dentista_responsavel_id: string | null
   data_efetiva: string | null
+  // Só nos lançamentos "Comissão Celos - X" do Marco: de qual dentista é a
+  // comissão (migration 20261204000000_comissao_origem_dentista).
+  comissao_origem_dentista_id?: string | null
 }
 
 export type RepasseCalc = {
@@ -190,12 +193,19 @@ export function descricaoComissaoCelos(nomeDentista: string) {
   return `Comissão Celos - ${nomeDentista.trim().split(' ')[0]}`
 }
 
-export function calcularComissaoCelosEnviada(lancamentos: LancamentoCalc[], dentistaNome: string, marcoId: string | undefined): number {
+// Comissão do Celos deste dentista: pelo vínculo explícito
+// (comissao_origem_dentista_id); lançamentos antigos ainda sem o vínculo
+// caem no casamento pela descrição "Comissão Celos - <primeiro nome>".
+export function calcularComissaoCelosEnviada(lancamentos: LancamentoCalc[], dentista: { id: string; nome: string }, marcoId: string | undefined): number {
   if (!marcoId) return 0
-  const alvo = normalize(descricaoComissaoCelos(dentistaNome))
+  const alvo = normalize(descricaoComissaoCelos(dentista.nome))
   return round2(
     lancamentos
-      .filter(l => l.tipo === 'receita' && l.dentista_id === marcoId && normalize(l.descricao) === alvo)
+      .filter(l => l.tipo === 'receita' && l.dentista_id === marcoId && (
+        l.comissao_origem_dentista_id
+          ? l.comissao_origem_dentista_id === dentista.id
+          : normalize(l.descricao) === alvo
+      ))
       .reduce((s, l) => s + l.valor, 0)
   )
 }
@@ -234,6 +244,14 @@ export type ResultadoDiagrama2 = {
   outrasDespesas: DespesaMarco[]
   totalOutrasDespesas: number
   totalDespesas: number
+  // Comissão a pagar = Celos (enviada ao Marco na importação, cobrada do
+  // dentista aqui) + 13% das demais entradas. Pagamento à clínica dividido
+  // como na planilha: conta PF = rateio das despesas; conta PJ = comissão
+  // a pagar + outras despesas − comissão a receber (fatia do pool dos
+  // não-participantes). Opcionais: snapshots antigos não têm.
+  comissaoAPagar?: number
+  pagarContaPF?: number
+  pagarContaPJ?: number
   total: number
 }
 
@@ -244,7 +262,7 @@ export function calcularDiagrama2(
   rateioAgregado: RateioAgregado,
   laboratorio = 0,
 ): ResultadoDiagrama2 {
-  const comissaoCelosEnviada = calcularComissaoCelosEnviada(lancamentos, dentista.nome, marcoId)
+  const comissaoCelosEnviada = calcularComissaoCelosEnviada(lancamentos, dentista, marcoId)
 
   const porForma = new Map<string, number>()
   for (const l of receitasBaseComissao(lancamentos, dentista.id)) {
@@ -268,6 +286,9 @@ export function calcularDiagrama2(
   const totalDespesasGerais = round2(despesasGerais.reduce((s, d) => s + d.valor, 0))
   const totalOutrasDespesas = round2(outrasDespesas.reduce((s, d) => s + d.valor, 0))
   const totalDespesas = round2(totalDespesasGerais + totalOutrasDespesas)
+  const comissaoAPagar = round2(comissaoCelosEnviada + comissao13)
+  const pagarContaPF = totalDespesasGerais
+  const pagarContaPJ = round2(comissaoAPagar + totalOutrasDespesas - rateioAgregado.valorPorParticipante)
 
   return {
     rateioTotal: rateioAgregado.poolTotal,
@@ -284,7 +305,10 @@ export function calcularDiagrama2(
     outrasDespesas,
     totalOutrasDespesas,
     totalDespesas,
-    total: round2(rateioAgregado.valorPorParticipante - comissao13 - totalDespesas),
+    comissaoAPagar,
+    pagarContaPF,
+    pagarContaPJ,
+    total: round2(-(pagarContaPF + pagarContaPJ)),
   }
 }
 
@@ -532,7 +556,7 @@ export async function calcularFechamentoMensal(dentistaId: string, mes: number, 
 
   const todosLancamentos = await buscarTodasPaginas<LancamentoCalc>((de, ate) => supabase
     .from('lancamentos')
-    .select('id, data, tipo, descricao, valor, forma, paciente_id, dentista_id, dentista_responsavel_id, data_efetiva')
+    .select('id, data, tipo, descricao, valor, forma, paciente_id, dentista_id, dentista_responsavel_id, data_efetiva, comissao_origem_dentista_id')
     .gte('data', inicioBusca)
     .lte('data', fimBusca)
     .order('id')

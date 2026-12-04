@@ -178,16 +178,19 @@ function BreakdownDiagrama2({ r }: { r: Extract<FechamentoMensalResultado, { tip
   return (
     <div className="flex flex-col gap-6">
       <p className="card-sub">
-        O valor da venda (particular ou Celos) cai direto na conta; aqui entra
-        a fatia do rateio, a comissão do Marco e as despesas.
+        O valor da venda (particular ou Celos) cai direto na conta; aqui entram
+        a comissão a receber, a comissão a pagar (Celos + 13%), as despesas e o rateio.
       </p>
 
       <div className="card-p5">
-        <h2 className="widget-title">Rateio</h2>
+        <h2 className="widget-title">Comissão a receber</h2>
         <div className="flex flex-col gap-2 text-sm">
-          <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Valor total do rateio</span><span>R$ {fmt(r.rateioTotal)}</span></div>
+          <div className="flex justify-between">
+            <span style={{ color: 'var(--text-3)' }}>30% da parte da clínica dos dentistas que não participam do rateio</span>
+            <span>R$ {fmt(r.rateioTotal)}</span>
+          </div>
           <div className="flex justify-between pt-2 font-semibold" style={{ borderTop: '1px solid var(--border)' }}>
-            <span>Fatia dele: </span><span className="text-receita">R$ {fmt(r.rateio)}</span>
+            <span>Parte dele (÷ {r.rateioAgregado.nParticipantes} participantes)</span><span className="text-receita">R$ {fmt(r.rateio)}</span>
           </div>
         </div>
       </div>
@@ -196,8 +199,8 @@ function BreakdownDiagrama2({ r }: { r: Extract<FechamentoMensalResultado, { tip
         <h2 className="widget-title">Comissão — Marco Bianchini</h2>
         <div className="flex flex-col gap-2 text-sm">
           <div className="flex justify-between">
-            <span style={{ color: 'var(--text-3)' }}>Comissão Celos (já enviada na importação)</span>
-            <span>R$ {fmt(r.comissaoCelosEnviada)}</span>
+            <span style={{ color: 'var(--text-3)' }}>Comissão Celos (enviada ao Marco na importação)</span>
+            <span className="text-despesa">R$ {fmt(r.comissaoCelosEnviada)}</span>
           </div>
           <p className="text-xs pt-2" style={{ color: 'var(--text-3)', borderTop: '1px solid var(--border)' }}>Demais entradas do mês</p>
           {(r.receitasPorForma ?? []).length === 0 ? (
@@ -224,11 +227,29 @@ function BreakdownDiagrama2({ r }: { r: Extract<FechamentoMensalResultado, { tip
       <ListaDespesas titulo="Despesas do Rateio" itens={r.despesasGerais} total={r.totalDespesasGerais} />
       <ListaDespesas titulo="Outras Despesas" itens={r.outrasDespesas} total={r.totalOutrasDespesas} />
 
-      <div className="card-p5">
-        <p className="card-label">Total do fechamento</p>
-        <p className={`card-value ${r.total >= 0 ? 'text-receita' : 'text-despesa'}`}>R$ {fmt(r.total)}</p>
-        <p className="card-sub mt-1">Rateio − 13% de comissão − despesas (R$ {fmt(r.totalDespesas)})</p>
-      </div>
+      {r.pagarContaPJ !== undefined ? (
+        <div className="card-p5">
+          <h2 className="widget-title">Resumo</h2>
+          <div className="flex flex-col gap-2 text-sm">
+            <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Comissão a receber</span><span className="text-receita">R$ {fmt(r.rateio)}</span></div>
+            <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Despesas</span><span className="text-despesa">R$ {fmt(r.totalOutrasDespesas)}</span></div>
+            <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Comissão a pagar (Celos + 13%)</span><span className="text-despesa">R$ {fmt(r.comissaoAPagar ?? 0)}</span></div>
+            <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Rateio</span><span className="text-despesa">R$ {fmt(r.totalDespesasGerais)}</span></div>
+            <div className="flex justify-between pt-2" style={{ borderTop: '1px solid var(--border)' }}><span>Pagar para conta PF</span><span>R$ {fmt(r.pagarContaPF ?? 0)}</span></div>
+            <div className="flex justify-between"><span>Pagar para conta PJ</span><span>R$ {fmt(r.pagarContaPJ)}</span></div>
+          </div>
+          <div className="flex justify-between items-end pt-3 mt-3" style={{ borderTop: '1px solid var(--border)' }}>
+            <p className="card-label">{r.total <= 0 ? 'Total a pagar à clínica' : 'Clínica paga ao dentista'}</p>
+            <p className={`card-value ${r.total >= 0 ? 'text-receita' : 'text-despesa'}`}>R$ {fmt(Math.abs(r.total))}</p>
+          </div>
+        </div>
+      ) : (
+        <div className="card-p5">
+          <p className="card-label">Total do fechamento</p>
+          <p className={`card-value ${r.total >= 0 ? 'text-receita' : 'text-despesa'}`}>R$ {fmt(r.total)}</p>
+          <p className="card-sub mt-1">Rateio − 13% de comissão − despesas (R$ {fmt(r.totalDespesas)})</p>
+        </div>
+      )}
     </div>
   )
 }

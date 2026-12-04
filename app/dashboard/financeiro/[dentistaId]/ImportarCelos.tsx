@@ -164,6 +164,7 @@ export default function ImportarCelos({ dentistaId, dentistaNome, mes, ano, onIm
         forma:       'Convênio',
         data:        dataImportacao,
         dentista_id: marcoId,
+        comissao_origem_dentista_id: dentistaId,
         categoria:   'procedimento',
         observacao:  null,
       })
