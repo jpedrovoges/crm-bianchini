@@ -238,6 +238,12 @@ function BreakdownDiagrama2({ r }: { r: Extract<FechamentoMensalResultado, { tip
           <h2 className="widget-title">Resumo</h2>
           <div className="flex flex-col gap-2 text-sm">
             <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Comissão a receber</span><span className="text-receita">R$ {fmt(r.rateio)}</span></div>
+            {r.participacaoCirurgias !== undefined && (
+              <>
+                <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Participação em Cirurgias</span><span className="text-receita">R$ {fmt(r.participacaoRepasses ?? 0)}</span></div>
+                <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Elo Saúde</span><span className="text-receita">R$ {fmt(r.totalEloSaude ?? 0)}</span></div>
+              </>
+            )}
             <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Despesas</span><span className="text-despesa">R$ {fmt(r.totalOutrasDespesas)}</span></div>
             <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Comissão a pagar (Celos + 13%)</span><span className="text-despesa">R$ {fmt(r.comissaoAPagar ?? 0)}</span></div>
             <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Rateio</span><span className="text-despesa">R$ {fmt(r.totalDespesasGerais)}</span></div>

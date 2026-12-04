@@ -268,6 +268,14 @@ export type ResultadoDiagrama2 = {
   // não-participantes). Opcionais: snapshots antigos não têm.
   comissaoAPagar?: number
   totalEloSaude?: number
+  // Dinheiro que fica com a clínica mas é do dentista, abatido do que ele
+  // paga à clínica (junto com a comissão a receber), em duas linhas:
+  //  - participacaoRepasses ("Participação em Cirurgias"): repasses
+  //    recebidos (% em cirurgias lançadas na conta de outro dentista);
+  //  - totalEloSaude: Elo Saúde lançado como entrada dele.
+  // participacaoCirurgias = soma das duas (o que entra no cálculo da PJ).
+  participacaoRepasses?: number
+  participacaoCirurgias?: number
   pagarContaPF?: number
   pagarContaPJ?: number
   total: number
@@ -279,6 +287,7 @@ export function calcularDiagrama2(
   lancamentos: LancamentoCalc[],
   rateioAgregado: RateioAgregado,
   laboratorio = 0,
+  repasses: RepasseCalc[] = [],
 ): ResultadoDiagrama2 {
   const comissaoCelosEnviada = calcularComissaoCelosEnviada(lancamentos, dentista, marcoId)
 
@@ -306,7 +315,14 @@ export function calcularDiagrama2(
   const totalDespesas = round2(totalDespesasGerais + totalOutrasDespesas)
   const comissaoAPagar = round2(comissaoCelosEnviada + comissao13)
   const pagarContaPF = totalDespesasGerais
-  const pagarContaPJ = round2(comissaoAPagar + totalOutrasDespesas - rateioAgregado.valorPorParticipante)
+  const eloSaude = totalEloSaude(lancamentos, dentista.id)
+  const participacaoRepasses = round2(
+    repasses.filter(r => r.dentista_destino_id === dentista.id).reduce((s, r) => s + Number(r.valor), 0)
+  )
+  const participacaoCirurgias = round2(participacaoRepasses + eloSaude)
+  const pagarContaPJ = round2(
+    comissaoAPagar + totalOutrasDespesas - rateioAgregado.valorPorParticipante - participacaoCirurgias
+  )
 
   return {
     rateioTotal: rateioAgregado.poolTotal,
@@ -324,7 +340,9 @@ export function calcularDiagrama2(
     totalOutrasDespesas,
     totalDespesas,
     comissaoAPagar,
-    totalEloSaude: totalEloSaude(lancamentos, dentista.id),
+    totalEloSaude: eloSaude,
+    participacaoRepasses,
+    participacaoCirurgias,
     pagarContaPF,
     pagarContaPJ,
     total: round2(-(pagarContaPF + pagarContaPJ)),
@@ -638,7 +656,7 @@ export async function calcularFechamentoMensal(dentistaId: string, mes: number, 
       tipo: 'diagrama2',
       dentista,
       rateioAgregado,
-      ...calcularDiagrama2(dentista, marco?.id, lancamentos, rateioAgregado, labDentista),
+      ...calcularDiagrama2(dentista, marco?.id, lancamentos, rateioAgregado, labDentista, repasses),
     }
   }
 
