@@ -16,3 +16,8 @@ export const RATEIO_PARTICIPANTES_PCT = 30
 // participante do rateio (fechamento de mês, Diagrama 3) — aplicada depois
 // do IMPOSTO_NF_PCT, é um percentual distinto, não confundir com ele.
 export const COMISSAO_MARCO_PCT = 13
+
+// Divisão do pagamento do participante do rateio à clínica: abaixo do
+// limite vai tudo pra conta PF; a partir dele, PF_PCT% na PF e o resto na PJ.
+export const LIMITE_DIVISAO_PF_PJ = 5000
+export const CONTA_PF_PCT = 60

@@ -5,6 +5,8 @@ import {
   RATEIO_DENTISTA_PCT,
   RATEIO_MARCO_PCT,
   RATEIO_PARTICIPANTES_PCT,
+  LIMITE_DIVISAO_PF_PJ,
+  CONTA_PF_PCT,
 } from '@/lib/financeiro'
 
 // Motor de cálculo do fechamento de mês (rateio entre dentistas), modelado
@@ -262,10 +264,11 @@ export type ResultadoDiagrama2 = {
   totalOutrasDespesas: number
   totalDespesas: number
   // Comissão a pagar = Celos (enviada ao Marco na importação, cobrada do
-  // dentista aqui) + 13% das demais entradas. Pagamento à clínica dividido
-  // como na planilha: conta PF = rateio das despesas; conta PJ = comissão
-  // a pagar + outras despesas − comissão a receber (fatia do pool dos
-  // não-participantes). Opcionais: snapshots antigos não têm.
+  // dentista aqui) + 13% das demais entradas. Total a pagar à clínica =
+  // rateio + comissão a pagar + despesas − (comissão a receber +
+  // participação em cirurgias + Elo Saúde). Abaixo de R$ 5.000 vai tudo
+  // pra conta PF; a partir disso, 60% PF e 40% PJ. Opcionais: snapshots
+  // antigos não têm.
   comissaoAPagar?: number
   totalEloSaude?: number
   // Dinheiro que fica com a clínica mas é do dentista, abatido do que ele
@@ -273,7 +276,7 @@ export type ResultadoDiagrama2 = {
   //  - participacaoRepasses ("Participação em Cirurgias"): repasses
   //    recebidos (% em cirurgias lançadas na conta de outro dentista);
   //  - totalEloSaude: Elo Saúde lançado como entrada dele.
-  // participacaoCirurgias = soma das duas (o que entra no cálculo da PJ).
+  // participacaoCirurgias = soma das duas.
   participacaoRepasses?: number
   participacaoCirurgias?: number
   pagarContaPF?: number
@@ -314,15 +317,20 @@ export function calcularDiagrama2(
   const totalOutrasDespesas = round2(outrasDespesas.reduce((s, d) => s + d.valor, 0))
   const totalDespesas = round2(totalDespesasGerais + totalOutrasDespesas)
   const comissaoAPagar = round2(comissaoCelosEnviada + comissao13)
-  const pagarContaPF = totalDespesasGerais
   const eloSaude = totalEloSaude(lancamentos, dentista.id)
   const participacaoRepasses = round2(
     repasses.filter(r => r.dentista_destino_id === dentista.id).reduce((s, r) => s + Number(r.valor), 0)
   )
   const participacaoCirurgias = round2(participacaoRepasses + eloSaude)
-  const pagarContaPJ = round2(
-    comissaoAPagar + totalOutrasDespesas - rateioAgregado.valorPorParticipante - participacaoCirurgias
+  const totalAPagar = round2(
+    totalDespesasGerais + comissaoAPagar + totalOutrasDespesas
+    - rateioAgregado.valorPorParticipante - participacaoCirurgias
   )
+  // Se a clínica é quem deve (total ≤ 0), não há nada a dividir.
+  const pagarContaPF = totalAPagar <= 0 ? 0
+    : totalAPagar < LIMITE_DIVISAO_PF_PJ ? totalAPagar
+    : round2(totalAPagar * CONTA_PF_PCT / 100)
+  const pagarContaPJ = totalAPagar <= 0 ? 0 : round2(totalAPagar - pagarContaPF)
 
   return {
     rateioTotal: rateioAgregado.poolTotal,
@@ -345,7 +353,7 @@ export function calcularDiagrama2(
     participacaoCirurgias,
     pagarContaPF,
     pagarContaPJ,
-    total: round2(-(pagarContaPF + pagarContaPJ)),
+    total: round2(-totalAPagar),
   }
 }
 

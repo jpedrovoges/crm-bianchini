@@ -1,4 +1,5 @@
 import type { FechamentoMensalResultado } from '@/lib/fechamentoMensal'
+import { LIMITE_DIVISAO_PF_PJ, CONTA_PF_PCT } from '@/lib/financeiro'
 
 // Aceita undefined: fechamentos já travados guardam o snapshot no formato da
 // época, e campos novos não existem neles.
@@ -245,10 +246,14 @@ function BreakdownDiagrama2({ r }: { r: Extract<FechamentoMensalResultado, { tip
               </>
             )}
             <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Despesas</span><span className="text-despesa">R$ {fmt(r.totalOutrasDespesas)}</span></div>
-            <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Comissão a pagar (Celos + 13%)</span><span className="text-despesa">R$ {fmt(r.comissaoAPagar ?? 0)}</span></div>
+            <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Comissão a pagar (Celos + Particular)</span><span className="text-despesa">R$ {fmt(r.comissaoAPagar ?? 0)}</span></div>
             <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Rateio</span><span className="text-despesa">R$ {fmt(r.totalDespesasGerais)}</span></div>
-            <div className="flex justify-between pt-2" style={{ borderTop: '1px solid var(--border)' }}><span>Pagar para conta PF</span><span>R$ {fmt(r.pagarContaPF ?? 0)}</span></div>
-            <div className="flex justify-between"><span>Pagar para conta PJ</span><span>R$ {fmt(r.pagarContaPJ)}</span></div>
+            <div className="flex justify-between pt-2" style={{ borderTop: '1px solid var(--border)' }}>
+              <span>Pagar para conta PF{-r.total >= LIMITE_DIVISAO_PF_PJ ? ` (${CONTA_PF_PCT}%)` : ''}</span><span>R$ {fmt(r.pagarContaPF ?? 0)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Pagar para conta PJ{-r.total >= LIMITE_DIVISAO_PF_PJ ? ` (${100 - CONTA_PF_PCT}%)` : ''}</span><span>R$ {fmt(r.pagarContaPJ)}</span>
+            </div>
           </div>
           <div className="flex justify-between items-end pt-3 mt-3" style={{ borderTop: '1px solid var(--border)' }}>
             <p className="card-label">{r.total <= 0 ? 'Total a pagar à clínica' : 'Clínica paga ao dentista'}</p>
