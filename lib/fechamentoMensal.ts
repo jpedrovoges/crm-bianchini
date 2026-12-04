@@ -326,11 +326,7 @@ export function calcularDiagrama2(
     totalDespesasGerais + comissaoAPagar + totalOutrasDespesas
     - rateioAgregado.valorPorParticipante - participacaoCirurgias
   )
-  // Se a clínica é quem deve (total ≤ 0), não há nada a dividir.
-  const pagarContaPF = totalAPagar <= 0 ? 0
-    : totalAPagar < LIMITE_DIVISAO_PF_PJ ? totalAPagar
-    : round2(totalAPagar * CONTA_PF_PCT / 100)
-  const pagarContaPJ = totalAPagar <= 0 ? 0 : round2(totalAPagar - pagarContaPF)
+  const { pagarContaPF, pagarContaPJ } = dividirPFPJ(totalAPagar)
 
   return {
     rateioTotal: rateioAgregado.poolTotal,
@@ -358,73 +354,148 @@ export function calcularDiagrama2(
 }
 
 // ── Diagrama 3: Nicole / demais participantes do rateio ──
+// Mesma lógica do Diagrama 2 (soma o que ela deve, subtrai o que a clínica
+// deve a ela, divide PF/PJ), com uma diferença: o Celos cai na conta DELA
+// (ela deve a comissão Celos, como a Raissa), mas o particular cai na conta
+// da CLÍNICA, que paga a ela o líquido: valor − imposto 11,33% −
+// laboratório − comissão 13% (a comissão fica com a clínica/Marco).
 export type ResultadoDiagrama3 = {
-  somaA_rateio: number
-  somaA_comissaoAPagarRepasses: number
-  somaA_comissaoAPagarDespesas: number
-  somaA_comissaoAPagar: number
-  somaA: number
-  somaB_comissoesRecebidas: number
-  somaB_faturamentoParticularBruto: number
+  // Novo formato (opcionais: snapshots antigos não têm).
+  comissaoAReceber?: number
+  totalCelos?: number
+  comissaoCelosEnviada?: number
+  receitasPorForma?: ReceitaPorForma[]
+  particularBruto?: number
+  impostoNF?: number
+  totalLaboratorio?: number
+  particularBaseComissao?: number
+  comissao13?: number
+  particularAReceber?: number
+  repassesAPagar?: number
+  despesasGerais?: DespesaMarco[]
+  totalDespesasGerais?: number
+  outrasDespesas?: DespesaMarco[]
+  totalOutrasDespesas?: number
+  participacaoRepasses?: number
   totalEloSaude?: number
-  somaB_laboratorio: number
-  somaB_faturamentoParticularLiquido: number
-  somaB: number
+  pagarContaPF?: number
+  pagarContaPJ?: number
+  total?: number
+  // Formato antigo (Soma A × Soma B), só em snapshots já gravados.
+  somaA_rateio?: number
+  somaA_comissaoAPagarRepasses?: number
+  somaA_comissaoAPagarDespesas?: number
+  somaA_comissaoAPagar?: number
+  somaA?: number
+  somaB_comissoesRecebidas?: number
+  somaB_faturamentoParticularBruto?: number
+  somaB_laboratorio?: number
+  somaB_faturamentoParticularLiquido?: number
+  somaB?: number
+  // Nos dois formatos: quem paga e quanto (usado no fechamento do Marco).
   quemPaga: 'dentista' | 'clinica'
   valor: number
 }
 
+// Divisão do que o participante paga à clínica: abaixo de R$ 5.000 vai tudo
+// pra conta PF; a partir disso, 60% PF e 40% PJ. Se a clínica é quem deve
+// (total ≤ 0), não há nada a dividir.
+function dividirPFPJ(totalAPagar: number) {
+  const pagarContaPF = totalAPagar <= 0 ? 0
+    : totalAPagar < LIMITE_DIVISAO_PF_PJ ? totalAPagar
+    : round2(totalAPagar * CONTA_PF_PCT / 100)
+  const pagarContaPJ = totalAPagar <= 0 ? 0 : round2(totalAPagar - pagarContaPF)
+  return { pagarContaPF, pagarContaPJ }
+}
+
+function separarDespesas(lancamentos: LancamentoCalc[], dentistaId: string) {
+  const deste = despesasDoDentista(lancamentos, dentistaId)
+  const mapa = (l: LancamentoCalc) => ({ id: l.id, descricao: l.descricao, valor: l.valor, data: l.data })
+  const despesasGerais = deste.filter(l => l.forma === 'Interno').map(mapa)
+  const outrasDespesas = deste.filter(l => l.forma !== 'Interno').map(mapa)
+  return {
+    despesasGerais,
+    outrasDespesas,
+    totalDespesasGerais: round2(despesasGerais.reduce((s, d) => s + d.valor, 0)),
+    totalOutrasDespesas: round2(outrasDespesas.reduce((s, d) => s + d.valor, 0)),
+  }
+}
+
 export function calcularDiagrama3(
-  dentistaId: string,
+  dentista: { id: string; nome: string },
+  marcoId: string | undefined,
   lancamentos: LancamentoCalc[],
   repasses: RepasseCalc[],
   rateioValorParticipante: number,
   laboratorio = 0,
 ): ResultadoDiagrama3 {
-  const somaA_comissaoAPagarRepasses = round2(
-    repasses.filter(r => r.dentista_origem_id === dentistaId).reduce((s, r) => s + r.valor, 0)
-  )
-  const somaA_comissaoAPagarDespesas = round2(
-    despesasDoDentista(lancamentos, dentistaId).reduce((s, l) => s + l.valor, 0)
-  )
-  const somaA_comissaoAPagar = round2(somaA_comissaoAPagarRepasses + somaA_comissaoAPagarDespesas)
-  const somaA = round2(rateioValorParticipante + somaA_comissaoAPagar)
+  const dentistaId = dentista.id
+  const comissaoAReceber = round2(rateioValorParticipante)
 
-  const somaB_comissoesRecebidas = round2(
-    repasses.filter(r => r.dentista_destino_id === dentistaId).reduce((s, r) => s + r.valor, 0)
-  )
-  const somaB_faturamentoParticularBruto = round2(
+  // Celos: gravado já líquido (imposto + comissão descontados na
+  // importação); cai na conta dela, só a comissão é cobrada.
+  const totalCelos = round2(
     lancamentos
-      .filter(l => l.tipo === 'receita' && l.dentista_id === dentistaId && l.forma !== 'Convênio' && l.forma !== FORMA_ELO_SAUDE)
+      .filter(l => l.tipo === 'receita' && l.dentista_id === dentistaId && l.forma === 'Convênio')
       .reduce((s, l) => s + l.valor, 0)
   )
-  // Faturamento particular líquido: descontos aplicados em sequência
-  // (mesmo padrão de calcLiquido() em ImportarCelos.tsx), não somados. O
-  // laboratório (pago direto pelo dentista) sai depois do imposto e antes
-  // da comissão — mesma ordem do fechamento antigo.
-  const somaB_laboratorio = round2(laboratorio)
-  const somaB_faturamentoParticularLiquido = round2(
-    Math.max(0, somaB_faturamentoParticularBruto * (1 - IMPOSTO_NF_PCT / 100) - somaB_laboratorio) * (1 - COMISSAO_MARCO_PCT / 100)
-  )
-  const somaB = round2(somaB_comissoesRecebidas + somaB_faturamentoParticularLiquido)
+  const comissaoCelosEnviada = calcularComissaoCelosEnviada(lancamentos, dentista, marcoId)
 
-  const quemPaga: 'dentista' | 'clinica' = somaA > somaB ? 'dentista' : 'clinica'
-  const valor = round2(Math.abs(somaA - somaB))
+  // Particular: cai na conta da clínica.
+  const porForma = new Map<string, number>()
+  for (const l of receitasBaseComissao(lancamentos, dentistaId)) {
+    porForma.set(l.forma, (porForma.get(l.forma) ?? 0) + l.valor)
+  }
+  const receitasPorForma = [...porForma]
+    .map(([forma, total]) => ({ forma, total: round2(total) }))
+    .sort((a, b) => b.total - a.total)
+  const particularBruto = round2(receitasPorForma.reduce((s, f) => s + f.total, 0))
+  const totalLaboratorio = round2(laboratorio)
+  const { imposto: impostoNF, base: particularBaseComissao } = baseLiquida(particularBruto, totalLaboratorio)
+  const comissao13 = round2(particularBaseComissao * COMISSAO_MARCO_PCT / 100)
+  const particularAReceber = round2(particularBaseComissao - comissao13)
+
+  // Repasses: os que saem de procedimentos dela (a clínica paga ao outro
+  // dentista com o dinheiro dela) e os que ela recebe.
+  const repassesAPagar = round2(
+    repasses.filter(r => r.dentista_origem_id === dentistaId).reduce((s, r) => s + Number(r.valor), 0)
+  )
+  const participacaoRepasses = round2(
+    repasses.filter(r => r.dentista_destino_id === dentistaId).reduce((s, r) => s + Number(r.valor), 0)
+  )
+  const eloSaude = totalEloSaude(lancamentos, dentistaId)
+
+  const { despesasGerais, outrasDespesas, totalDespesasGerais, totalOutrasDespesas } = separarDespesas(lancamentos, dentistaId)
+
+  const totalAPagar = round2(
+    totalDespesasGerais + comissaoCelosEnviada + totalOutrasDespesas + repassesAPagar
+    - comissaoAReceber - particularAReceber - participacaoRepasses - eloSaude
+  )
+  const { pagarContaPF, pagarContaPJ } = dividirPFPJ(totalAPagar)
 
   return {
-    somaA_rateio: rateioValorParticipante,
-    somaA_comissaoAPagarRepasses,
-    somaA_comissaoAPagarDespesas,
-    somaA_comissaoAPagar,
-    somaA,
-    somaB_comissoesRecebidas,
-    somaB_faturamentoParticularBruto,
-    totalEloSaude: totalEloSaude(lancamentos, dentistaId),
-    somaB_laboratorio,
-    somaB_faturamentoParticularLiquido,
-    somaB,
-    quemPaga,
-    valor,
+    comissaoAReceber,
+    totalCelos,
+    comissaoCelosEnviada,
+    receitasPorForma,
+    particularBruto,
+    impostoNF,
+    totalLaboratorio,
+    particularBaseComissao,
+    comissao13,
+    particularAReceber,
+    repassesAPagar,
+    despesasGerais,
+    totalDespesasGerais,
+    outrasDespesas,
+    totalOutrasDespesas,
+    participacaoRepasses,
+    totalEloSaude: eloSaude,
+    pagarContaPF,
+    pagarContaPJ,
+    total: round2(-totalAPagar),
+    quemPaga: totalAPagar > 0 ? 'dentista' : 'clinica',
+    valor: round2(Math.abs(totalAPagar)),
   }
 }
 
@@ -494,7 +565,7 @@ export function calcularMarcoRecebeOsDinheiros(
   )
   const deDiagrama3PagamentosClinica = outrosParticipantes
     .map(d => {
-      const r = calcularDiagrama3(d.id, lancamentos, repasses, rateioAgregado.valorPorParticipante, labs.get(d.id))
+      const r = calcularDiagrama3(d, marco?.id, lancamentos, repasses, rateioAgregado.valorPorParticipante, labs.get(d.id))
       return { dentistaId: d.id, nome: d.nome, valor: r.quemPaga === 'dentista' ? r.valor : 0 }
     })
     .filter(c => c.valor > 0)
@@ -551,7 +622,7 @@ export type FechamentoMensalResultado =
 // antes dessa regra não têm o campo — conta como 0.
 export function laboratorioDoResultado(r: FechamentoMensalResultado): number {
   if (r.tipo === 'branchA' || r.tipo === 'diagrama2') return r.totalLaboratorio ?? 0
-  if (r.tipo === 'diagrama3') return r.somaB_laboratorio ?? 0
+  if (r.tipo === 'diagrama3') return r.totalLaboratorio ?? r.somaB_laboratorio ?? 0
   return 0
 }
 
@@ -559,7 +630,7 @@ export function valorFinalFechamento(r: FechamentoMensalResultado): number {
   if (r.tipo === 'branchA') return r.totalAAcertar
   if (r.tipo === 'marco') return r.saldo
   if (r.tipo === 'diagrama2') return r.total
-  return r.quemPaga === 'dentista' ? -r.valor : r.valor
+  return r.total ?? (r.quemPaga === 'dentista' ? -r.valor : r.valor)
 }
 
 // O Supabase devolve no máximo 1000 linhas por consulta (max_rows) e corta
@@ -672,7 +743,7 @@ export async function calcularFechamentoMensal(dentistaId: string, mes: number, 
     tipo: 'diagrama3',
     dentista,
     rateioAgregado,
-    ...calcularDiagrama3(dentistaId, lancamentos, repasses, rateioAgregado.valorPorParticipante, labDentista),
+    ...calcularDiagrama3(dentista, marco?.id, lancamentos, repasses, rateioAgregado.valorPorParticipante, labDentista),
   }
 }
 

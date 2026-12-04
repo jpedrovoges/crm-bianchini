@@ -271,7 +271,96 @@ function BreakdownDiagrama2({ r }: { r: Extract<FechamentoMensalResultado, { tip
   )
 }
 
-function BreakdownDiagrama3({ r }: { r: Extract<FechamentoMensalResultado, { tipo: 'diagrama3' }> }) {
+type R3 = Extract<FechamentoMensalResultado, { tipo: 'diagrama3' }>
+
+const Linha = ({ label, valor, cor, menos = false }: { label: string; valor: number | undefined; cor?: 'receita' | 'despesa'; menos?: boolean }) => (
+  <div className="flex justify-between">
+    <span style={{ color: 'var(--text-3)' }}>{label}</span>
+    <span className={cor ? `text-${cor}` : undefined}>{menos ? '− ' : ''}R$ {fmt(valor)}</span>
+  </div>
+)
+
+function BreakdownDiagrama3({ r }: { r: R3 }) {
+  if (r.pagarContaPJ === undefined) return <BreakdownDiagrama3Antigo r={r} />
+  const total = r.total ?? 0
+  return (
+    <div className="flex flex-col gap-6">
+      <p className="card-sub">
+        O Celos cai direto na conta dela; o particular cai na conta da clínica, que paga
+        a ela o valor líquido. Aqui entram a comissão a receber, o particular a receber,
+        a comissão Celos, as despesas e o rateio.
+      </p>
+
+      <div className="card-p5">
+        <h2 className="widget-title">Comissão a receber</h2>
+        <div className="flex flex-col gap-2 text-sm">
+          <Linha label="30% da parte da clínica dos dentistas que não participam do rateio" valor={r.rateioAgregado.poolTotal} />
+          <div className="flex justify-between pt-2 font-semibold" style={{ borderTop: '1px solid var(--border)' }}>
+            <span>Parte dela (÷ {r.rateioAgregado.nParticipantes} participantes)</span><span className="text-receita">R$ {fmt(r.comissaoAReceber)}</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="card-p5">
+          <h2 className="widget-title">Celos — cai na conta dela</h2>
+          <div className="flex flex-col gap-2 text-sm">
+            <Linha label="Recebido (já sem imposto e comissão)" valor={r.totalCelos} />
+            <div className="flex justify-between pt-2 font-semibold" style={{ borderTop: '1px solid var(--border)' }}>
+              <span>Comissão Celos (enviada ao Marco)</span><span className="text-despesa">R$ {fmt(r.comissaoCelosEnviada)}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="card-p5">
+          <h2 className="widget-title">Particular — cai na conta da clínica</h2>
+          <div className="flex flex-col gap-2 text-sm">
+            {(r.receitasPorForma ?? []).length === 0 ? (
+              <p className="empty-text">Nenhuma entrada particular</p>
+            ) : (r.receitasPorForma ?? []).map(f => <Linha key={f.forma} label={f.forma} valor={f.total} />)}
+            <Linha label="Total" valor={r.particularBruto} />
+            <Linha label="Imposto (11,33%)" valor={r.impostoNF} cor="despesa" menos />
+            {(r.totalLaboratorio ?? 0) > 0 && <Linha label="Laboratório" valor={r.totalLaboratorio} cor="despesa" menos />}
+            <Linha label="Comissão (13%)" valor={r.comissao13} cor="despesa" menos />
+            <div className="flex justify-between pt-2 font-semibold" style={{ borderTop: '1px solid var(--border)' }}>
+              <span>A receber</span><span className="text-receita">R$ {fmt(r.particularAReceber)}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <ListaDespesas titulo="Despesas do Rateio" itens={r.despesasGerais ?? []} total={r.totalDespesasGerais} />
+      <ListaDespesas titulo="Outras Despesas" itens={r.outrasDespesas ?? []} total={r.totalOutrasDespesas} />
+
+      <div className="card-p5">
+        <h2 className="widget-title">Resumo</h2>
+        <div className="flex flex-col gap-2 text-sm">
+          <Linha label="Comissão a receber" valor={r.comissaoAReceber} cor="receita" />
+          <Linha label="Particular a receber" valor={r.particularAReceber} cor="receita" />
+          <Linha label="Participação em Cirurgias" valor={r.participacaoRepasses} cor="receita" />
+          <Linha label="Elo Saúde" valor={r.totalEloSaude} cor="receita" />
+          <Linha label="Despesas" valor={r.totalOutrasDespesas} cor="despesa" />
+          <Linha label="Comissão a pagar (Celos)" valor={r.comissaoCelosEnviada} cor="despesa" />
+          {(r.repassesAPagar ?? 0) > 0 && <Linha label="Participação paga em cirurgias" valor={r.repassesAPagar} cor="despesa" />}
+          <Linha label="Rateio" valor={r.totalDespesasGerais} cor="despesa" />
+          <div className="flex justify-between pt-2" style={{ borderTop: '1px solid var(--border)' }}>
+            <span>Pagar para conta PF{-total >= LIMITE_DIVISAO_PF_PJ ? ` (${CONTA_PF_PCT}%)` : ''}</span><span>R$ {fmt(r.pagarContaPF)}</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Pagar para conta PJ{-total >= LIMITE_DIVISAO_PF_PJ ? ` (${100 - CONTA_PF_PCT}%)` : ''}</span><span>R$ {fmt(r.pagarContaPJ)}</span>
+          </div>
+        </div>
+        <div className="flex justify-between items-end pt-3 mt-3" style={{ borderTop: '1px solid var(--border)' }}>
+          <p className="card-label">{total <= 0 ? 'Total a pagar à clínica' : 'Clínica paga ao dentista'}</p>
+          <p className={`card-value ${total >= 0 ? 'text-receita' : 'text-despesa'}`}>R$ {fmt(Math.abs(total))}</p>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// Snapshots gravados antes da regra nova (Soma A × Soma B).
+function BreakdownDiagrama3Antigo({ r }: { r: R3 }) {
   return (
     <div className="flex flex-col gap-6">
       <p className="card-sub">Participante do rateio — compara o que ele deve à clínica com o que a clínica deve a ele.</p>
