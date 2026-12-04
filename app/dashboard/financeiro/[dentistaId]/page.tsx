@@ -12,6 +12,7 @@ import {
   type FechamentoRegistro, type FechamentoMensalResultado,
 } from '@/lib/fechamentoMensal'
 import FechamentoBreakdown from './FechamentoBreakdown'
+import { atualizarValorLancamento, parseParcela } from '@/lib/lancamentoValor'
 
 const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']
 const FORMAS = ['Pix', 'Dinheiro', 'Cartão Crédito', 'Cartão Débito', 'Convênio', 'Rateio', 'Desconto']
@@ -41,6 +42,11 @@ type Lancamento = {
   observacao: string | null
   pacientes: { nome: string } | null
   data_efetiva: string | null
+  // Vêm do select('*'); usados pra achar as parcelas-irmãs ao editar o valor.
+  dentista_id?: string | null
+  paciente_id?: string | null
+  destinatario_id?: string | null
+  dentista_responsavel_id?: string | null
 }
 
 // Repasse saindo deste dentista (origem)
@@ -147,6 +153,11 @@ export default function DentistaFinanceiroPage() {
   const session    = useSession()
   const soLeitura  = session?.role === 'dentista'
   const podeEditar = session?.role === 'admin' || session?.role === 'gestor'
+  // Editar o valor de um lançamento já feito: só o admin.
+  const podeEditarValor = session?.role === 'admin'
+  const [editValor, setEditValor]         = useState<{ id: string; valor: string } | null>(null)
+  const [salvandoValor, setSalvandoValor] = useState(false)
+  const [erroValor, setErroValor]         = useState<string | null>(null)
 
   const [pagamentos, setPagamentos]   = useState<Pagamento[]>([])
   const [modalPagamento, setModalPagamento] = useState(false)
@@ -316,6 +327,25 @@ export default function DentistaFinanceiroPage() {
     setConfirmandoDespId(null)
     if (error) { setErroDespesa('Não foi possível excluir a despesa. Tente novamente.'); return }
     setDespesasResponsavel(prev => prev.filter(d => d.id !== id))
+    setRefreshKey(k => k + 1)
+  }
+
+  // Valor de lançamento (admin): atualiza o lançamento — o mesmo do
+  // Movimento Diário —, as parcelas-irmãs e os repasses; o refreshKey
+  // recarrega a lista, os repasses e o fechamento calculado ao vivo.
+  async function salvarValor(l: Lancamento) {
+    if (!editValor) return
+    const valor = Math.round(parseFloat(editValor.valor.replace(',', '.')) * 100) / 100
+    if (!Number.isFinite(valor) || valor <= 0) { setErroValor('Informe um valor maior que zero.'); return }
+    setSalvandoValor(true)
+    setErroValor(null)
+    try {
+      await atualizarValorLancamento(l, valor)
+      setEditValor(null)
+    } catch (e) {
+      setErroValor(e instanceof Error ? `Não foi possível salvar: ${e.message}` : 'Não foi possível salvar.')
+    }
+    setSalvandoValor(false)
     setRefreshKey(k => k + 1)
   }
 
@@ -845,10 +875,35 @@ export default function DentistaFinanceiroPage() {
                                       {dataEfetiva(l) !== l.data ? ` · lançado em ${l.data.split('-').reverse().join('/')}` : ''}
                                     </p>
                                   </div>
-                                  <p className={`text-sm font-medium flex-shrink-0 ${l.tipo === 'receita' ? 'text-receita' : 'text-despesa'}`}>
-                                    {l.tipo === 'receita' ? '+' : '-'} R$ {fmt(l.valor)}
-                                  </p>
-                                  {!soLeitura && !confirmando && (
+                                  {editValor?.id === l.id ? (
+                                    <div className="flex items-center gap-1 flex-shrink-0" onClick={e => e.stopPropagation()}>
+                                      <input type="number" min="0" step="0.01" value={editValor.valor} autoFocus
+                                        onChange={e => setEditValor({ id: l.id, valor: e.target.value })}
+                                        onKeyDown={e => { if (e.key === 'Enter') salvarValor(l); if (e.key === 'Escape') setEditValor(null) }}
+                                        className="form-input text-xs py-1" style={{ width: 110 }} />
+                                      <button onClick={() => salvarValor(l)} disabled={salvandoValor} className="btn-primary px-2 py-1 text-xs">
+                                        {salvandoValor ? '...' : 'Salvar'}
+                                      </button>
+                                      <button onClick={() => { setEditValor(null); setErroValor(null) }} className="nav-icon hover:text-[var(--text-1)] transition-colors">
+                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <p className={`text-sm font-medium flex-shrink-0 ${l.tipo === 'receita' ? 'text-receita' : 'text-despesa'}`}>
+                                      {l.tipo === 'receita' ? '+' : '-'} R$ {fmt(l.valor)}
+                                    </p>
+                                  )}
+                                  {podeEditarValor && !confirmando && editValor?.id !== l.id && (
+                                    <button title="Editar valor"
+                                      onClick={e => { e.stopPropagation(); setEditValor({ id: l.id, valor: String(l.valor) }); setErroValor(null); setConfirmandoId(null) }}
+                                      className="nav-icon hover:text-[var(--text-1)] transition-colors flex-shrink-0">
+                                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                        <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+                                        <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+                                      </svg>
+                                    </button>
+                                  )}
+                                  {!soLeitura && !confirmando && editValor?.id !== l.id && (
                                     <button
                                       onClick={e => { e.stopPropagation(); setConfirmandoId(l.id) }}
                                       className="nav-icon hover:text-red-400 transition-colors flex-shrink-0"
@@ -882,6 +937,16 @@ export default function DentistaFinanceiroPage() {
                                     <path d="M6 9l6 6 6-6"/>
                                   </svg>
                                 </div>
+
+                                {editValor?.id === l.id && (
+                                  <div className="px-3 pb-2 text-xs flex flex-col gap-0.5" style={{ color: 'var(--text-3)' }}>
+                                    {erroValor && <span style={{ color: 'rgb(248 113 113)' }}>{erroValor}</span>}
+                                    <span>Altera também o Movimento Diário e recalcula os repasses deste lançamento.</span>
+                                    {parseParcela(l.descricao) && <span>Venda parcelada: o novo valor vale para todas as parcelas.</span>}
+                                    {l.forma === 'Convênio' && <span>Celos: a comissão já enviada ao Marco na importação não é recalculada.</span>}
+                                    {fechamento?.status === 'fechado' && <span>O mês já está fechado: reabra e feche de novo para o fechamento usar o novo valor.</span>}
+                                  </div>
+                                )}
 
                                 {/* Área expandida */}
                                 {expandido && (

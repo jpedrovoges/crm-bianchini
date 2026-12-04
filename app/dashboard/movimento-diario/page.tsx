@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useSession } from '@/app/dashboard/SessionProvider'
 import { formatarNome, formatarCpf } from '@/lib/formatarNome'
+import { parseParcela, buscarIrmasParcela, recalcularRepasses } from '@/lib/lancamentoValor'
 
 const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']
 const DIAS_SEMANA = ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb']
@@ -236,12 +237,6 @@ export default function MovimentoDiarioPage() {
 
   // Parcelas são lançamentos avulsos (sem vínculo em banco), reconhecidos só
   // pelo sufixo "(i/N)" na descrição — ver a montagem de `inserts` em salvar().
-  function parseParcela(descricao: string): { base: string; i: number; n: number } | null {
-    const m = descricao.match(/^(.*) \((\d+)\/(\d+)\)$/)
-    if (!m) return null
-    return { base: m[1], i: parseInt(m[2], 10), n: parseInt(m[3], 10) }
-  }
-
   function podeAdiantar(l: Lancamento) {
     if (l.tipo !== 'receita') return false
     if (session?.role !== 'admin' && session?.role !== 'gestor' && session?.role !== 'recepcao') return false
@@ -387,24 +382,6 @@ export default function MovimentoDiarioPage() {
     setModal(true)
   }
 
-  // Busca os lançamentos-irmãos de uma parcela (mesma venda/despesa: mesmo
-  // tipo, paciente/dentista/destinatário e descrição-base "(i/N)"), usado
-  // pra mostrar o valor total do procedimento, replicar o número da NF e
-  // colar o valor editado nas demais parcelas.
-  async function buscarIrmasParcela(l: Lancamento, p: { base: string; i: number; n: number }) {
-    let query = supabase.from('lancamentos').select('id, descricao, valor').eq('tipo', l.tipo)
-    query = l.dentista_id ? query.eq('dentista_id', l.dentista_id) : query.is('dentista_id', null)
-    query = l.paciente_id ? query.eq('paciente_id', l.paciente_id) : query.is('paciente_id', null)
-    query = l.dentista_responsavel_id ? query.eq('dentista_responsavel_id', l.dentista_responsavel_id) : query.is('dentista_responsavel_id', null)
-    query = l.destinatario_id ? query.eq('destinatario_id', l.destinatario_id) : query.is('destinatario_id', null)
-    const { data: candidatos } = await query
-    return (candidatos ?? []).filter(c => {
-      if (c.id === l.id) return false
-      const pc = parseParcela(c.descricao)
-      return !!pc && pc.base === p.base && pc.n === p.n
-    })
-  }
-
   async function abrirEdicaoNF(l: Lancamento) {
     setEditandoNFId(l.id)
     setEditandoNFLancamento(l)
@@ -536,6 +513,7 @@ export default function MovimentoDiarioPage() {
 
       // Parcelado: cola o valor editado nas demais parcelas da mesma venda/
       // despesa — o valor corrigido vale pra todas, não só pra essa parcela.
+      const idsAlterados = [editandoId]
       if (editandoLancamento) {
         const p = parseParcela(editandoLancamento.descricao)
         if (p) {
@@ -543,11 +521,17 @@ export default function MovimentoDiarioPage() {
           if (irmas.length) {
             await supabase.from('lancamentos').update({ valor: payload.valor }).in('id', irmas.map(c => c.id))
             const idsIrmaos = irmas.map(c => c.id)
+            idsAlterados.push(...idsIrmaos)
             setLancamentosDia(prev => prev.map(l => idsIrmaos.includes(l.id) ? { ...l, valor: payload.valor } : l))
             setLancamentosMes(prev => prev.map(l => idsIrmaos.includes(l.id) ? { ...l, valor: payload.valor } : l))
           }
         }
       }
+
+      // Repasses guardam o valor em R$: recalcula pelo percentual (mesma
+      // função usada na página financeira do dentista).
+      try { await recalcularRepasses(idsAlterados, payload.valor, payload.forma) }
+      catch (e) { setErro(e instanceof Error ? `Lançamento salvo, mas falhou ao recalcular repasses: ${e.message}` : 'Falha ao recalcular repasses'); setSalvando(false); return }
 
       const dataHoje = toISO(ano, mes, diaSelecionado)
       const { data: atualizado } = await supabase.from('lancamentos')
