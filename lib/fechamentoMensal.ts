@@ -117,6 +117,20 @@ export function despesasDoDentista(lancamentos: LancamentoCalc[], dentistaId: st
   return lancamentos.filter(l => l.tipo === 'despesa' && (l.dentista_id === dentistaId || l.dentista_responsavel_id === dentistaId))
 }
 
+// Elo Saúde: o dinheiro cai na conta da clínica e é só repassado ao
+// dentista; é lançado como entrada dele já sem imposto. No fechamento não
+// sofre imposto, não entra no split nem gera comissão pro Marco — fica
+// fora de todas as bases e aparece só como informação.
+export const FORMA_ELO_SAUDE = 'Elo Saúde'
+
+function totalEloSaude(lancamentos: LancamentoCalc[], dentistaId: string): number {
+  return round2(
+    lancamentos
+      .filter(l => l.tipo === 'receita' && l.dentista_id === dentistaId && l.forma === FORMA_ELO_SAUDE)
+      .reduce((s, l) => s + l.valor, 0)
+  )
+}
+
 // ── Branch A: dentista NÃO participa do rateio ──
 export type ResultadoBranchA = {
   totalReceitas: number
@@ -126,6 +140,7 @@ export type ResultadoBranchA = {
   // total limpo antes do split. Opcionais: snapshots antigos não têm.
   totalCelos?: number
   totalParticular?: number
+  totalEloSaude?: number
   impostoNF: number
   totalLaboratorio: number
   baseRateio: number
@@ -143,7 +158,8 @@ export type ResultadoBranchA = {
 }
 
 export function calcularBranchA(dentistaId: string, lancamentos: LancamentoCalc[], laboratorio = 0): ResultadoBranchA {
-  const receitas = lancamentos.filter(l => l.tipo === 'receita' && l.dentista_id === dentistaId)
+  const receitas = lancamentos.filter(l => l.tipo === 'receita' && l.dentista_id === dentistaId && l.forma !== FORMA_ELO_SAUDE)
+  const eloSaude = totalEloSaude(lancamentos, dentistaId)
   const totalCelos = round2(receitas.filter(l => l.forma === 'Convênio').reduce((s, l) => s + l.valor, 0))
   const totalParticular = round2(receitas.filter(l => l.forma !== 'Convênio').reduce((s, l) => s + l.valor, 0))
   const totalReceitas = round2(totalCelos + totalParticular)
@@ -161,7 +177,7 @@ export function calcularBranchA(dentistaId: string, lancamentos: LancamentoCalc[
   const metadeDespesaMarco = teveDespesa ? round2(totalDespesas / 2) : 0
   const totalAAcertar = round2(valorDentista - metadeDespesaMarco)
 
-  return { totalReceitas, totalCelos, totalParticular, impostoNF, totalLaboratorio, baseRateio, valorDentista, parteClinica, valorMarco20pct, poolParticipantes30pct, despesas, totalDespesas, teveDespesa, metadeDespesaMarco, totalAAcertar }
+  return { totalReceitas, totalCelos, totalParticular, totalEloSaude: eloSaude, impostoNF, totalLaboratorio, baseRateio, valorDentista, parteClinica, valorMarco20pct, poolParticipantes30pct, despesas, totalDespesas, teveDespesa, metadeDespesaMarco, totalAAcertar }
 }
 
 // Laboratório informado por dentista no fechamento do mês (dentistaId → R$).
@@ -214,7 +230,8 @@ export function calcularComissaoCelosEnviada(lancamentos: LancamentoCalc[], dent
 // nem movimentação interna — base dos 13% de comissão do Marco.
 function receitasBaseComissao(lancamentos: LancamentoCalc[], dentistaId: string) {
   return lancamentos.filter(l =>
-    l.tipo === 'receita' && l.dentista_id === dentistaId && l.forma !== 'Convênio' && l.forma !== 'Interno'
+    l.tipo === 'receita' && l.dentista_id === dentistaId &&
+    l.forma !== 'Convênio' && l.forma !== 'Interno' && l.forma !== FORMA_ELO_SAUDE
   )
 }
 
@@ -250,6 +267,7 @@ export type ResultadoDiagrama2 = {
   // a pagar + outras despesas − comissão a receber (fatia do pool dos
   // não-participantes). Opcionais: snapshots antigos não têm.
   comissaoAPagar?: number
+  totalEloSaude?: number
   pagarContaPF?: number
   pagarContaPJ?: number
   total: number
@@ -306,6 +324,7 @@ export function calcularDiagrama2(
     totalOutrasDespesas,
     totalDespesas,
     comissaoAPagar,
+    totalEloSaude: totalEloSaude(lancamentos, dentista.id),
     pagarContaPF,
     pagarContaPJ,
     total: round2(-(pagarContaPF + pagarContaPJ)),
@@ -321,6 +340,7 @@ export type ResultadoDiagrama3 = {
   somaA: number
   somaB_comissoesRecebidas: number
   somaB_faturamentoParticularBruto: number
+  totalEloSaude?: number
   somaB_laboratorio: number
   somaB_faturamentoParticularLiquido: number
   somaB: number
@@ -349,7 +369,7 @@ export function calcularDiagrama3(
   )
   const somaB_faturamentoParticularBruto = round2(
     lancamentos
-      .filter(l => l.tipo === 'receita' && l.dentista_id === dentistaId && l.forma !== 'Convênio')
+      .filter(l => l.tipo === 'receita' && l.dentista_id === dentistaId && l.forma !== 'Convênio' && l.forma !== FORMA_ELO_SAUDE)
       .reduce((s, l) => s + l.valor, 0)
   )
   // Faturamento particular líquido: descontos aplicados em sequência
@@ -373,6 +393,7 @@ export function calcularDiagrama3(
     somaA,
     somaB_comissoesRecebidas,
     somaB_faturamentoParticularBruto,
+    totalEloSaude: totalEloSaude(lancamentos, dentistaId),
     somaB_laboratorio,
     somaB_faturamentoParticularLiquido,
     somaB,

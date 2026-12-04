@@ -30,6 +30,9 @@ function BreakdownBranchA({ r }: { r: Extract<FechamentoMensalResultado, { tipo:
               {' '}= base R$ {fmt(r.baseRateio)}
             </p>
           )}
+          {(r.totalEloSaude ?? 0) > 0 && (
+            <p className="card-sub">Fora do cálculo: Elo Saúde R$ {fmt(r.totalEloSaude ?? 0)} (repasse da clínica, sem imposto e sem comissão)</p>
+          )}
         </div>
         <div className="card-p5">
           <p className="card-label">Fica com o dentista (50%)</p>
@@ -209,6 +212,9 @@ function BreakdownDiagrama2({ r }: { r: Extract<FechamentoMensalResultado, { tip
             <div key={f.forma} className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>{f.forma}</span><span>R$ {fmt(f.total)}</span></div>
           ))}
           <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Total das entradas</span><span>R$ {fmt(r.baseComissao)}</span></div>
+          {(r.totalEloSaude ?? 0) > 0 && (
+            <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Elo Saúde (fora da comissão, já sem imposto)</span><span>R$ {fmt(r.totalEloSaude ?? 0)}</span></div>
+          )}
           {r.baseComissaoLiquida !== undefined && (
             <>
               <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Imposto (11,33%)</span><span className="text-despesa">− R$ {fmt(r.impostoNF)}</span></div>
@@ -277,6 +283,9 @@ function BreakdownDiagrama3({ r }: { r: Extract<FechamentoMensalResultado, { tip
           <div className="flex flex-col gap-2 text-sm">
             <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Comissões recebidas</span><span>R$ {fmt(r.somaB_comissoesRecebidas)}</span></div>
             <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Faturamento particular (bruto)</span><span>R$ {fmt(r.somaB_faturamentoParticularBruto)}</span></div>
+            {(r.totalEloSaude ?? 0) > 0 && (
+              <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Elo Saúde (fora do cálculo)</span><span>R$ {fmt(r.totalEloSaude ?? 0)}</span></div>
+            )}
             {(r.somaB_laboratorio ?? 0) > 0 && (
               <div className="flex justify-between"><span style={{ color: 'var(--text-3)' }}>Laboratório (descontado após o imposto)</span><span className="text-despesa">− R$ {fmt(r.somaB_laboratorio)}</span></div>
             )}
