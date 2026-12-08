@@ -29,6 +29,8 @@ type Lancamento = {
   observacao: string | null
   dentista_id: string | null
   dentistas: { nome: string } | null
+  dentista_responsavel_id?: string | null
+  dentistas_responsavel?: { nome: string } | null
   created_at: string
 }
 
@@ -152,10 +154,16 @@ export default function FinanceiroPage() {
     setLoading(true)
     const inicio = periodo === 'mes' ? toISO(ano, mes, 1) : `${ano}-01-01`
     const fim    = periodo === 'mes' ? toISO(ano, mes, new Date(ano, mes + 1, 0).getDate()) : `${ano}-12-31`
+    // Receitas sem filtro de dentista: o faturamento da clínica é tudo que
+    // entrou, inclusive o lançado em nome de cada dentista. Repasses e
+    // pagamentos a dentistas ficam em tabelas próprias e não entram aqui.
+    // Despesas só as sem dentista_id: as com dentista_id são as cotas
+    // internas do fechamento do Rateio (forma 'Interno'), que repetiriam
+    // despesas já contadas.
     supabase
       .from('lancamentos')
-      .select('*, pacientes(nome), destinatarios(nome, tipo)')
-      .is('dentista_id', null)
+      .select('*, pacientes(nome), destinatarios(nome, tipo), dentistas:dentistas!dentista_id(nome), dentistas_responsavel:dentistas!dentista_responsavel_id(nome)')
+      .or('tipo.eq.receita,dentista_id.is.null')
       .gte('data', inicio)
       .lte('data', fim)
       .order('data', { ascending: false })
@@ -256,12 +264,23 @@ export default function FinanceiroPage() {
   const totalRec  = receitas.reduce((s, l) => s + l.valor, 0)
   const totalDesp = despesas.reduce((s, l) => s + l.valor, 0)
 
-  const porForma = FORMAS.map(forma => {
+  // Formas vindas dos próprios lançamentos (receitas de dentista usam formas
+  // fora da lista fixa, ex.: Elo Saúde).
+  const formasReceita = Array.from(new Set([...FORMAS, ...receitas.map(l => l.forma)]))
+  const porForma = formasReceita.map(forma => {
     const movs  = receitas.filter(l => l.forma === forma)
     const total = movs.reduce((s, l) => s + l.valor, 0)
     const count = movs.length
     return { forma, total, count }
   }).filter(f => f.count > 0)
+
+  const porDentista = Object.values(receitas.reduce<Record<string, { nome: string; total: number; count: number }>>((acc, l) => {
+    const nome = l.dentistas?.nome ?? 'Clínica (sem dentista)'
+    acc[nome] ??= { nome, total: 0, count: 0 }
+    acc[nome].total += l.valor
+    acc[nome].count += 1
+    return acc
+  }, {})).sort((a, b) => b.total - a.total)
 
   // Derivado (sem effect): se a forma filtrada some ao trocar de mês, o
   // filtro deixa de valer sozinho.
@@ -356,7 +375,7 @@ export default function FinanceiroPage() {
             <>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
                 <div className="card-p5">
-                  <p className="card-label">Receitas</p>
+                  <p className="card-label">Faturamento</p>
                   <p className="card-value text-receita">R$ {fmt(totalRec)}</p>
                   <p className="card-sub">{receitas.length} lançamento(s)</p>
                 </div>
@@ -438,12 +457,30 @@ export default function FinanceiroPage() {
                       ))}
                       <div className="flex justify-between items-center pt-2 mt-1" style={{ borderTop: '1px solid var(--border)' }}>
                         <div>
-                          <p className="text-xs font-medium" style={{ color: 'var(--text-2)' }}>Total de receitas do mês</p>
+                          <p className="text-xs font-medium" style={{ color: 'var(--text-2)' }}>Faturamento total</p>
                           <p className="mov-meta">{receitas.length} lançamento(s)</p>
                         </div>
                         <span className="text-sm font-semibold text-receita">R$ {fmt(totalRec)}</span>
                       </div>
                     </div>
+                  )}
+
+                  {porDentista.length > 0 && (
+                    <>
+                      <h2 className="widget-title mt-6">Faturamento por Dentista</h2>
+                      <div className="flex flex-col gap-2">
+                        {porDentista.map(d => (
+                          <div key={d.nome} className="movimento-item">
+                            <div className="dot-receita" />
+                            <div className="flex-1 min-w-0">
+                              <p className="mov-desc">{d.nome}</p>
+                              <p className="mov-meta">{d.count} lançamento(s)</p>
+                            </div>
+                            <span className="text-sm font-medium text-receita flex-shrink-0">R$ {fmt(d.total)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </>
                   )}
                 </div>
 
@@ -486,16 +523,34 @@ export default function FinanceiroPage() {
                                 const vinculo = l.tipo === 'receita'
                                   ? (l.pacientes?.nome ?? null)
                                   : (l.destinatarios?.nome ?? null)
+                                // Despesa com dentista responsável é descontada dele;
+                                // as demais entram no Rateio.
+                                const destino = l.tipo === 'despesa'
+                                  ? (l.dentista_responsavel_id ? `Dentista: ${l.dentistas_responsavel?.nome ?? '—'}` : 'Rateio')
+                                  : null
                                 const catLabel = l.categoria === 'venda' ? 'Venda' : l.categoria === 'procedimento' ? 'Procedimento' : null
                                 return (
                                   <div key={l.id} className="movimento-item">
                                     <div className={l.tipo === 'receita' ? 'dot-receita' : 'dot-despesa'} />
                                     <div className="flex-1 min-w-0">
-                                      <p className="mov-desc">{l.descricao}</p>
+                                      <p className="mov-desc">
+                                        {l.descricao}
+                                        {destino && (
+                                          <span
+                                            className="ml-2 text-[10px] px-1.5 py-0.5 rounded-full align-middle"
+                                            style={l.dentista_responsavel_id
+                                              ? { backgroundColor: 'rgb(139 92 246 / 0.15)', color: 'rgb(167 139 250)' }
+                                              : { backgroundColor: 'rgb(56 189 248 / 0.15)', color: 'rgb(56 189 248)' }}
+                                          >
+                                            {destino}
+                                          </span>
+                                        )}
+                                      </p>
                                       <p className="mov-meta">
                                         {l.forma}
                                         {catLabel ? ` · ${catLabel}` : ''}
                                         {vinculo ? ` · ${vinculo}` : ''}
+                                        {l.tipo === 'receita' && l.dentistas?.nome ? ` · ${l.dentistas.nome}` : ''}
                                         {l.observacao ? ` · ${l.observacao}` : ''}
                                         {l.nota_fiscal ? ` · NF${l.numero_nf ? ` ${l.numero_nf}` : ' a emitir'}` : ''}
                                       </p>
