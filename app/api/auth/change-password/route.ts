@@ -14,13 +14,13 @@ export async function POST(req: NextRequest) {
   const session = await verifyToken(token)
   if (!session) return NextResponse.json({ error: 'Sessão inválida' }, { status: 401 })
 
-  const { currentPassword, newPassword } = await req.json()
-  if (!newPassword || newPassword.length < 6) {
+  const { currentPassword, newPassword } = await req.json().catch(() => ({}))
+  if (typeof newPassword !== 'string' || newPassword.length < 6) {
     return NextResponse.json({ error: 'A nova senha deve ter no mínimo 6 caracteres' }, { status: 400 })
   }
 
-  const { data: user } = await usuarios().select('password_hash').eq('id', session.userId).single()
-  if (!user) return NextResponse.json({ error: 'Usuário não encontrado' }, { status: 404 })
+  const { data: user } = await usuarios().select('password_hash, active').eq('id', session.userId).single()
+  if (!user || !user.active) return NextResponse.json({ error: 'Usuário não encontrado' }, { status: 404 })
 
   if (!session.forcePasswordChange) {
     const ok = await bcrypt.compare(currentPassword, user.password_hash)

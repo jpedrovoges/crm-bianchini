@@ -26,6 +26,8 @@ const FORM_VAZIO = { username: '', role: 'recepcao', dentista_id: '', senha: '' 
 export default function AdminUsuariosPage() {
   const [usuarios, setUsuarios]       = useState<Usuario[]>([])
   const [dentistas, setDentistas]     = useState<Dentista[]>([])
+  // Resultado da última ação na lista (erro ou senha temporária do reset).
+  const [aviso, setAviso] = useState<{ tipo: 'erro' | 'senha'; texto: string; usuario?: string } | null>(null)
   const [loading, setLoading]         = useState(true)
   const [atualizando, setAtualizando] = useState<string | null>(null)
   const [modalAberto, setModalAberto] = useState(false)
@@ -51,7 +53,12 @@ export default function AdminUsuariosPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, action, ...extra }),
     })
+    const resp = await res.json().catch(() => ({}))
+    if (!res.ok) setAviso({ tipo: 'erro', texto: resp.error ?? 'Não foi possível concluir a ação.' })
     if (res.ok) {
+      if (action === 'reset_password' && resp.senhaTemporaria) {
+        setAviso({ tipo: 'senha', texto: resp.senhaTemporaria, usuario: usuarios.find(u => u.id === id)?.username })
+      }
       if (action === 'toggle_active') {
         setUsuarios(prev => prev.map(u => u.id === id ? { ...u, active: !u.active } : u))
       }
@@ -101,6 +108,25 @@ export default function AdminUsuariosPage() {
           + Novo usuário
         </button>
       </div>
+
+      {aviso && (
+        <div className="card-p5 mb-4 flex items-start justify-between gap-3"
+          style={{ borderColor: aviso.tipo === 'erro' ? 'var(--despesa)' : 'var(--accent)' }}>
+          {aviso.tipo === 'erro' ? (
+            <p className="text-sm" style={{ color: 'var(--despesa)' }}>{aviso.texto}</p>
+          ) : (
+            <div>
+              <p className="text-sm" style={{ color: 'var(--text-1)' }}>
+                Senha temporária de <strong>{aviso.usuario}</strong>: <code className="font-mono text-base px-1.5 py-0.5 rounded" style={{ backgroundColor: 'var(--surface-muted)' }}>{aviso.texto}</code>
+              </p>
+              <p className="mov-meta mt-1">Anote e repasse ao usuário agora: ela não será mostrada de novo. No próximo login ele terá que criar uma senha nova.</p>
+            </div>
+          )}
+          <button onClick={() => setAviso(null)} className="nav-icon hover:text-[var(--text-1)] transition-colors flex-shrink-0">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      )}
 
       <div className="flex flex-col gap-3">
         {usuarios.map(u => (

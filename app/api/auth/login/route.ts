@@ -3,6 +3,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import bcrypt from 'bcryptjs'
 import { getSupabaseAdmin } from '@/lib/supabase-admin'
 import { signToken, type SessionPayload } from '@/lib/auth'
+import { ipDaRequisicao, loginBloqueado, registrarTentativa, MENSAGEM_BLOQUEIO } from '@/lib/server/limiteLogin'
+
+// Hash de uma senha qualquer: quando o usuário não existe, compara contra
+// ele mesmo assim, pra resposta levar o mesmo tempo (não revela, pelo tempo,
+// quais usernames existem).
+const HASH_FALSO = bcrypt.hashSync('senha-que-nao-existe', 10)
 
 const COOKIE_OPTS = {
   httpOnly: false,
@@ -16,27 +22,32 @@ const COOKIE_OPTS = {
 function usuarios() { return getSupabaseAdmin().from('usuarios' as any) as any }
 
 export async function POST(req: NextRequest) {
-  const { username, password } = await req.json()
+  const body = await req.json().catch(() => ({}))
+  const username = typeof body?.username === 'string' ? body.username.trim().toLowerCase().slice(0, 100) : ''
+  const password = typeof body?.password === 'string' ? body.password.slice(0, 200) : ''
 
   if (!username || !password) {
     return NextResponse.json({ error: 'Preencha usuário e senha' }, { status: 400 })
   }
 
-  const { data: user, error } = await usuarios()
-    .select('*')
-    .eq('username', username.trim().toLowerCase())
-    .eq('active', true)
-    .single()
-
-  if (error || !user) {
-    return NextResponse.json({ error: 'Usuário ou senha inválidos' }, { status: 401 })
+  const ip = ipDaRequisicao(req)
+  if (await loginBloqueado(username, ip)) {
+    return NextResponse.json({ error: MENSAGEM_BLOQUEIO }, { status: 429 })
   }
 
-  const ok = await bcrypt.compare(password, user.password_hash)
-  if (!ok) {
+  const { data: user } = await usuarios()
+    .select('*')
+    .eq('username', username)
+    .eq('active', true)
+    .maybeSingle()
+
+  const ok = await bcrypt.compare(password, user?.password_hash ?? HASH_FALSO)
+  if (!user || !ok) {
+    await registrarTentativa(username, ip, false)
     // Mesma mensagem nos dois casos: não revela quais usernames existem.
     return NextResponse.json({ error: 'Usuário ou senha inválidos' }, { status: 401 })
   }
+  await registrarTentativa(username, ip, true)
 
   const payload: SessionPayload = {
     userId: user.id,
