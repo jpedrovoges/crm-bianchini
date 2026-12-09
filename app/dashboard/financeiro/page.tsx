@@ -2,7 +2,9 @@
 
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
-import { supabase } from '@/lib/supabase'
+import {
+  listarLancamentosFinanceiro, listarNotasFiscais, emitirNotaFiscal, buscarFichaPaciente, listarDentistasAtivos,
+} from '@/app/actions/financeiro'
 import DespesasComuns from './DespesasComuns'
 import { useSession } from '@/app/dashboard/SessionProvider'
 
@@ -61,28 +63,10 @@ function toISO(ano: number, mes: number, dia: number) {
 
 // Venda parcelada: só a 1ª parcela carrega nota_fiscal=true (ver
 // movimento-diario/page.tsx), mas a NF é emitida pelo valor total do
-// procedimento, não pela parcela isolada. As parcelas-irmãs são achadas pelo
-// `created_at` — todo o lote de parcelas de uma venda é inserido num único
-// INSERT, então todas saem com o mesmíssimo timestamp (até o microssegundo).
-// Isso não depende do texto da descrição, que pode ser editado depois (ex.:
-// trocar "Procedimento (1/6)" pelo nome do paciente) sem quebrar o vínculo.
+// procedimento, não pela parcela isolada. As parcelas-irmãs são achadas no
+// servidor pelo `created_at` (ver app/actions/financeiro.ts).
 type NfItem = Lancamento & { valorTotal: number; idsIrmaos: string[] }
 
-async function comValorTotalEIrmaos(l: Lancamento): Promise<NfItem> {
-  const { data: candidatos } = await supabase
-    .from('lancamentos')
-    .select('id, valor')
-    .eq('tipo', l.tipo)
-    .eq('created_at', l.created_at)
-  const irmas = (candidatos ?? []).filter(c => c.id !== l.id)
-  if (irmas.length === 0) return { ...l, valorTotal: l.valor, idsIrmaos: [] }
-
-  return {
-    ...l,
-    valorTotal: l.valor + irmas.reduce((s, c) => s + Number(c.valor), 0),
-    idsIrmaos: irmas.map(c => c.id),
-  }
-}
 
 const ABAS: { key: AbaFinanceiro; label: string }[] = [
   { key: 'lancamentos',    label: 'Lançamentos'     },
@@ -160,57 +144,36 @@ export default function FinanceiroPage() {
     // Despesas só as sem dentista_id: as com dentista_id são as cotas
     // internas do fechamento do Rateio (forma 'Interno'), que repetiriam
     // despesas já contadas.
-    supabase
-      .from('lancamentos')
-      .select('*, pacientes(nome), destinatarios(nome, tipo), dentistas:dentistas!dentista_id(nome), dentistas_responsavel:dentistas!dentista_responsavel_id(nome)')
-      .or('tipo.eq.receita,dentista_id.is.null')
-      .gte('data', inicio)
-      .lte('data', fim)
-      .order('data', { ascending: false })
-      .order('created_at', { ascending: false })
-      .then(({ data }) => {
-        if (data) setLancamentos(data as Lancamento[])
-        setLoading(false)
-      })
+    listarLancamentosFinanceiro(inicio, fim).then(r => {
+      if (r.ok) setLancamentos(r.data as unknown as Lancamento[])
+      setLoading(false)
+    })
   }, [mes, ano, periodo, aba])
 
   // ── NF a Fazer ──
   useEffect(() => {
     if (aba !== 'nf-a-fazer') return
     setLoadingNF(true)
-    supabase
-      .from('lancamentos')
-      .select('*, pacientes(nome), destinatarios(nome, tipo), dentistas:dentistas!dentista_id(nome)')
-      .eq('nota_fiscal', true)
-      .is('numero_nf', null)
-      .order('data', { ascending: false })
-      .then(async ({ data }) => {
-        if (data) setPendentesNF(await Promise.all((data as Lancamento[]).map(comValorTotalEIrmaos)))
-        setLoadingNF(false)
-      })
+    listarNotasFiscais(false).then(r => {
+      if (r.ok) setPendentesNF(r.data as unknown as NfItem[])
+      setLoadingNF(false)
+    })
   }, [aba])
 
   // ── Dentistas ──
   useEffect(() => {
     if (aba !== 'dentistas') return
-    supabase.from('dentistas').select('*').eq('ativo', true).order('nome')
-      .then(({ data }) => { if (data) setDentistas(data) })
+    listarDentistasAtivos().then(r => { if (r.ok) setDentistas(r.data.map(d => ({ ...d, ativo: true }))) })
   }, [aba])
 
   // ── Notas Fiscais emitidas ──
   useEffect(() => {
     if (aba !== 'notas-fiscais') return
     setLoadingEmitidas(true)
-    supabase
-      .from('lancamentos')
-      .select('*, pacientes(nome), destinatarios(nome, tipo)')
-      .eq('nota_fiscal', true)
-      .not('numero_nf', 'is', null)
-      .order('data', { ascending: false })
-      .then(async ({ data }) => {
-        if (data) setEmitidasNF(await Promise.all((data as Lancamento[]).map(comValorTotalEIrmaos)))
-        setLoadingEmitidas(false)
-      })
+    listarNotasFiscais(true).then(r => {
+      if (r.ok) setEmitidasNF(r.data as unknown as NfItem[])
+      setLoadingEmitidas(false)
+    })
   }, [aba])
 
   function mesAnterior() {
@@ -225,16 +188,9 @@ export default function FinanceiroPage() {
     setSalvandoNF(true)
     const numero = numeroNFEdit.trim()
     const item = pendentesNF.find(l => l.id === id)
-    const { error } = await supabase
-      .from('lancamentos')
-      .update({ numero_nf: numero })
-      .eq('id', id)
-    if (error) { setSalvandoNF(false); return }
-    // Venda parcelada: replica o mesmo número de NF pras demais parcelas —
-    // a nota é uma só pro procedimento inteiro (mesmo padrão do Movimento Diário).
-    if (item?.idsIrmaos.length) {
-      await supabase.from('lancamentos').update({ numero_nf: numero }).in('id', item.idsIrmaos)
-    }
+    // O servidor replica o número pras parcelas-irmãs (a nota é uma só).
+    const r = await emitirNotaFiscal(id, numero)
+    if (!r.ok) { setSalvandoNF(false); return }
     if (item) {
       setPendentesNF(prev => prev.filter(l => l.id !== id))
       setEmitidasNF(prev => [{ ...item, numero_nf: numero }, ...prev])
@@ -248,8 +204,8 @@ export default function FinanceiroPage() {
     setFichaAberta(true)
     setCarregandoFicha(true)
     setFichaPaciente(null)
-    const { data } = await supabase.from('pacientes').select('*').eq('id', id).single()
-    setFichaPaciente(data ?? null)
+    const r = await buscarFichaPaciente(id)
+    setFichaPaciente(r.ok ? (r.data as PacienteFicha | null) : null)
     setCarregandoFicha(false)
   }
 

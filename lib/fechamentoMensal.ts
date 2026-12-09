@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabase'
+import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   IMPOSTO_NF_PCT,
   COMISSAO_MARCO_PCT,
@@ -652,8 +652,10 @@ async function buscarTodasPaginas<T>(
 
 // `laboratorio`: valor digitado na tela de fechamento pra este dentista. Se
 // omitido, usa o que estiver gravado no fechamento dele (ou 0).
-export async function calcularFechamentoMensal(dentistaId: string, mes: number, ano: number, laboratorio?: number): Promise<FechamentoMensalResultado> {
-  const { data: dentistasData, error: errDentistas } = await supabase
+// Só no servidor (recebe o cliente admin de uma Server Action que já checou
+// a sessão): lê lançamentos de TODOS os dentistas pra calcular o rateio.
+export async function calcularFechamentoMensal(db: SupabaseClient, dentistaId: string, mes: number, ano: number, laboratorio?: number): Promise<FechamentoMensalResultado> {
+  const { data: dentistasData, error: errDentistas } = await db
     .from('dentistas')
     .select('id, nome, ativo, participa_despesas_comuns')
     .eq('ativo', true)
@@ -672,7 +674,7 @@ export async function calcularFechamentoMensal(dentistaId: string, mes: number, 
   const inicioBusca = addDias(inicioMes, -62)
   const fimBusca     = addDias(fimMes, 62)
 
-  const todosLancamentos = await buscarTodasPaginas<LancamentoCalc>((de, ate) => supabase
+  const todosLancamentos = await buscarTodasPaginas<LancamentoCalc>((de, ate) => db
     .from('lancamentos')
     .select('id, data, tipo, descricao, valor, forma, paciente_id, dentista_id, dentista_responsavel_id, data_efetiva, comissao_origem_dentista_id')
     .gte('data', inicioBusca)
@@ -693,7 +695,7 @@ export async function calcularFechamentoMensal(dentistaId: string, mes: number, 
   const idsSet = new Set(lancamentos.map(l => l.id))
   let repasses: RepasseCalc[] = []
   if (idsSet.size > 0) {
-    const repassesData = await buscarTodasPaginas<RepasseCalc & { lancamentos: unknown }>((de, ate) => supabase
+    const repassesData = await buscarTodasPaginas<RepasseCalc & { lancamentos: unknown }>((de, ate) => db
       .from('repasses')
       .select('id, lancamento_id, dentista_origem_id, dentista_destino_id, valor, lancamentos!inner(data)')
       .gte('lancamentos.data', inicioBusca)
@@ -706,7 +708,7 @@ export async function calcularFechamentoMensal(dentistaId: string, mes: number, 
         ({ id, lancamento_id, dentista_origem_id, dentista_destino_id, valor }))
   }
 
-  const { data: fechamentosData, error: errFech } = await fechamentos()
+  const { data: fechamentosData, error: errFech } = await fechamentos(db)
     .select('dentista_id, resultado')
     .eq('ano', ano).eq('mes', mes)
   if (errFech) throw new Error(errFech.message)
@@ -763,11 +765,10 @@ export type FechamentoRegistro = {
   reabertoPor: string | null
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function fechamentos() { return supabase.from('fechamentos_mensais' as any) as any }
+function fechamentos(db: SupabaseClient) { return db.from('fechamentos_mensais') }
 
-export async function buscarFechamento(dentistaId: string, mes: number, ano: number): Promise<FechamentoRegistro | null> {
-  const { data, error } = await fechamentos()
+export async function buscarFechamento(db: SupabaseClient, dentistaId: string, mes: number, ano: number): Promise<FechamentoRegistro | null> {
+  const { data, error } = await fechamentos(db)
     .select('id, dentista_id, ano, mes, status, resultado, fechado_em, fechado_por, reaberto_em, reaberto_por')
     .eq('dentista_id', dentistaId).eq('ano', ano).eq('mes', mes)
     .maybeSingle()
@@ -788,10 +789,10 @@ export async function buscarFechamento(dentistaId: string, mes: number, ano: num
 }
 
 export async function fecharMes(
-  dentistaId: string, mes: number, ano: number,
+  db: SupabaseClient, dentistaId: string, mes: number, ano: number,
   resultado: FechamentoMensalResultado, fechadoPor: string,
 ): Promise<void> {
-  const { error } = await fechamentos()
+  const { error } = await fechamentos(db)
     .upsert({
       dentista_id: dentistaId, ano, mes,
       status: 'fechado', resultado,
@@ -802,8 +803,8 @@ export async function fecharMes(
   if (error) throw new Error(error.message)
 }
 
-export async function reabrirMes(id: string, reabertoPor: string): Promise<void> {
-  const { error } = await fechamentos()
+export async function reabrirMes(db: SupabaseClient, id: string, reabertoPor: string): Promise<void> {
+  const { error } = await fechamentos(db)
     .update({
       status: 'reaberto',
       reaberto_em: new Date().toISOString(), reaberto_por: reabertoPor,

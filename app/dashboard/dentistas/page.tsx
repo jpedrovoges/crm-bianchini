@@ -1,10 +1,8 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase'
+import { listarDentistasCadastro, salvarDentista, definirDentistaAtivo, type Dentista } from '@/app/actions/cadastros'
 import { formatarNome } from '@/lib/formatarNome'
-
-type Dentista = { id: string; nome: string; ativo: boolean }
 
 const AVATARES = [
   'bg-cyan-950/60 text-cyan-400',
@@ -31,12 +29,11 @@ export default function DentistasPage() {
   const [erro, setErro]           = useState<string | null>(null)
 
   useEffect(() => {
-    supabase.from('dentistas').select('*').order('nome')
-      .then(({ data, error }) => {
-        if (error) setErro(error.message)
-        else setDentistas(data ?? [])
-        setLoading(false)
-      })
+    listarDentistasCadastro().then(r => {
+      if (r.ok) setDentistas(r.data)
+      else setErro(r.erro)
+      setLoading(false)
+    })
   }, [])
 
   function abrirNovo() {
@@ -50,21 +47,17 @@ export default function DentistasPage() {
   async function salvar() {
     if (!nome.trim()) return
     setSalvando(true); setErro(null)
-    if (selecionado) {
-      const { error } = await supabase.from('dentistas').update({ nome: nome.trim() }).eq('id', selecionado.id)
-      if (error) { setErro(error.message); setSalvando(false); return }
-      setDentistas(prev => prev.map(d => d.id === selecionado.id ? { ...d, nome: nome.trim() } : d))
-    } else {
-      const { data, error } = await supabase.from('dentistas').insert({ nome: nome.trim() }).select().single()
-      if (error) { setErro(error.message); setSalvando(false); return }
-      setDentistas(prev => [...prev, data].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')))
-    }
+    const r = await salvarDentista(selecionado?.id ?? null, nome)
+    if (!r.ok) { setErro(r.erro); setSalvando(false); return }
+    if (selecionado) setDentistas(prev => prev.map(d => d.id === selecionado.id ? r.data : d))
+    else setDentistas(prev => [...prev, r.data].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')))
     setSalvando(false); setModal(false)
   }
 
   async function toggleAtivo(d: Dentista) {
     const novo = !d.ativo
-    await supabase.from('dentistas').update({ ativo: novo }).eq('id', d.id)
+    const r = await definirDentistaAtivo(d.id, novo)
+    if (!r.ok) { setErro(r.erro); return }
     setDentistas(prev => prev.map(x => x.id === d.id ? { ...x, ativo: novo } : x))
   }
 

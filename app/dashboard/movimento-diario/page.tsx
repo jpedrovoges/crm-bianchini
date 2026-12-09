@@ -1,10 +1,15 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase'
 import { useSession } from '@/app/dashboard/SessionProvider'
 import { formatarNome, formatarCpf } from '@/lib/formatarNome'
-import { parseParcela, buscarIrmasParcela, recalcularRepasses } from '@/lib/lancamentoValor'
+import { parseParcela } from '@/lib/lancamentoValor'
+import {
+  carregarBaseMovimento, listarDiasComMovimento, listarLancamentosPeriodo, resumoAnualMovimento,
+  valorProcedimentoNF as buscarValorProcedimentoNF, salvarNumeroNF, definirDataEfetiva, adiantarParcelas as adiantarParcelasAction,
+  criarLancamentos, atualizarLancamento, removerLancamentos, criarDestinatario,
+} from '@/app/actions/lancamentos'
+import { salvarPaciente as salvarPacienteAction } from '@/app/actions/cadastros'
 
 const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']
 const DIAS_SEMANA = ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb']
@@ -246,30 +251,28 @@ export default function MovimentoDiarioPage() {
   }
 
   useEffect(() => {
-    supabase.from('pacientes').select('id, nome').order('nome')
-      .then(({ data }) => { if (data) setPacientes(data) })
-    supabase.from('destinatarios').select('id, nome, tipo').order('nome')
-      .then(({ data }) => { if (data) setDestinatarios(data as Destinatario[]) })
-    supabase.from('dentistas').select('id, nome').eq('ativo', true).order('nome')
-      .then(({ data }) => { if (data) setListaDentistas(data) })
+    carregarBaseMovimento().then(r => {
+      if (!r.ok) { setErro(r.erro); return }
+      setPacientes(r.data.pacientes)
+      setDestinatarios(r.data.destinatarios)
+      setListaDentistas(r.data.dentistas)
+    })
   }, [])
 
   // dots do calendário
   useEffect(() => {
     const inicio = toISO(ano, mes, 1)
     const fim    = toISO(ano, mes, new Date(ano, mes + 1, 0).getDate())
-    supabase.from('lancamentos').select('data').gte('data', inicio).lte('data', fim)
-      .then(({ data }) => { if (data) setDiasComMovimento(new Set(data.map(l => l.data))) })
+    listarDiasComMovimento(inicio, fim)
+      .then(r => { if (r.ok) setDiasComMovimento(new Set(r.data)) })
   }, [mes, ano])
 
   // lançamentos do dia
   useEffect(() => {
     if (visao !== 'diario' || !diaSelecionado) return
-    supabase.from('lancamentos')
-      .select('*, pacientes(nome), destinatarios(nome, tipo), dentistas!dentista_id(nome), dentistas_responsavel:dentistas!dentista_responsavel_id(nome)')
-      .eq('data', toISO(ano, mes, diaSelecionado))
-      .order('created_at')
-      .then(({ data }) => { if (data) setLancamentosDia(data as Lancamento[]) })
+    const dia = toISO(ano, mes, diaSelecionado)
+    listarLancamentosPeriodo(dia, dia)
+      .then(r => { if (r.ok) setLancamentosDia(r.data); else setErro(r.erro) })
   }, [diaSelecionado, mes, ano, visao])
 
   // lançamentos do mês
@@ -277,19 +280,15 @@ export default function MovimentoDiarioPage() {
     if (visao !== 'mensal') return
     const inicio = toISO(ano, mes, 1)
     const fim    = toISO(ano, mes, new Date(ano, mes + 1, 0).getDate())
-    supabase.from('lancamentos')
-      .select('*, pacientes(nome), destinatarios(nome, tipo), dentistas!dentista_id(nome), dentistas_responsavel:dentistas!dentista_responsavel_id(nome)')
-      .gte('data', inicio).lte('data', fim)
-      .order('data').order('created_at')
-      .then(({ data }) => { if (data) setLancamentosMes(data as Lancamento[]) })
+    listarLancamentosPeriodo(inicio, fim)
+      .then(r => { if (r.ok) setLancamentosMes(r.data); else setErro(r.erro) })
   }, [mes, ano, visao])
 
   // resumo anual
   useEffect(() => {
     if (visao !== 'anual') return
-    supabase.from('lancamentos').select('data, tipo, valor')
-      .gte('data', `${ano}-01-01`).lte('data', `${ano}-12-31`)
-      .then(({ data }) => { if (data) setLancamentosAno(data) })
+    resumoAnualMovimento(ano)
+      .then(r => { if (r.ok) setLancamentosAno(r.data) })
   }, [ano, visao])
 
   // ── Navegação ──
@@ -388,28 +387,20 @@ export default function MovimentoDiarioPage() {
     setFormNF(l.numero_nf ?? '')
     // Venda parcelada: a NF é feita pelo valor total do procedimento, não
     // pelo valor de uma parcela isolada.
-    const p = parseParcela(l.descricao)
-    if (!p) { setValorProcedimentoNF(l.valor); return }
-    const irmas = await buscarIrmasParcela(l, p)
-    setValorProcedimentoNF(Number(l.valor) + irmas.reduce((s, c) => s + Number(c.valor), 0))
+    if (!parseParcela(l.descricao)) { setValorProcedimentoNF(l.valor); return }
+    const r = await buscarValorProcedimentoNF(l.id)
+    setValorProcedimentoNF(r.ok ? r.data : l.valor)
   }
 
   async function salvarNF() {
     if (!editandoNFId || !editandoNFLancamento) return
     setSalvandoNF(true)
     const numero = formNF.trim() || null
-    const { error } = await supabase.from('lancamentos').update({ numero_nf: numero }).eq('id', editandoNFId)
-    if (error) { setErro(error.message); setSalvandoNF(false); return }
-
-    // Replica o mesmo número de NF pras demais parcelas da venda — a nota é
-    // uma só pro procedimento inteiro, mesmo pago em várias parcelas.
-    const p = parseParcela(editandoNFLancamento.descricao)
-    const idsIrmaos = p ? (await buscarIrmasParcela(editandoNFLancamento, p)).map(c => c.id) : []
-    if (idsIrmaos.length) {
-      await supabase.from('lancamentos').update({ numero_nf: numero }).in('id', idsIrmaos)
-    }
-
-    const idsAtualizados = [editandoNFId, ...idsIrmaos]
+    // O servidor replica o mesmo número de NF pras demais parcelas da venda —
+    // a nota é uma só pro procedimento inteiro, mesmo pago em várias parcelas.
+    const r = await salvarNumeroNF(editandoNFId, numero)
+    if (!r.ok) { setErro(r.erro); setSalvandoNF(false); return }
+    const idsAtualizados = r.data
     setLancamentosDia(prev => prev.map(l => idsAtualizados.includes(l.id) ? { ...l, numero_nf: numero } : l))
     setLancamentosMes(prev => prev.map(l => idsAtualizados.includes(l.id) ? { ...l, numero_nf: numero } : l))
     setSalvandoNF(false); setEditandoNFId(null); setEditandoNFLancamento(null); setFormNF(''); setValorProcedimentoNF(null)
@@ -424,8 +415,8 @@ export default function MovimentoDiarioPage() {
   async function salvarDataEf() {
     if (!editandoDataEfId || !formDataEf) return
     setSalvandoDataEf(true)
-    const { error } = await supabase.from('lancamentos').update({ data_efetiva: formDataEf }).eq('id', editandoDataEfId)
-    if (error) { setErro(error.message); setSalvandoDataEf(false); return }
+    const r = await definirDataEfetiva(editandoDataEfId, formDataEf)
+    if (!r.ok) { setErro(r.erro); setSalvandoDataEf(false); return }
     setLancamentosDia(prev => prev.map(l => l.id === editandoDataEfId ? { ...l, data_efetiva: formDataEf } : l))
     setLancamentosMes(prev => prev.map(l => l.id === editandoDataEfId ? { ...l, data_efetiva: formDataEf } : l))
     setSalvandoDataEf(false); setEditandoDataEfId(null); setEditandoDataEfLancamento(null); setFormDataEf('')
@@ -434,8 +425,8 @@ export default function MovimentoDiarioPage() {
   async function resetarDataEf() {
     if (!editandoDataEfId) return
     setSalvandoDataEf(true)
-    const { error } = await supabase.from('lancamentos').update({ data_efetiva: null }).eq('id', editandoDataEfId)
-    if (error) { setErro(error.message); setSalvandoDataEf(false); return }
+    const r = await definirDataEfetiva(editandoDataEfId, null)
+    if (!r.ok) { setErro(r.erro); setSalvandoDataEf(false); return }
     setLancamentosDia(prev => prev.map(l => l.id === editandoDataEfId ? { ...l, data_efetiva: null } : l))
     setLancamentosMes(prev => prev.map(l => l.id === editandoDataEfId ? { ...l, data_efetiva: null } : l))
     setSalvandoDataEf(false); setEditandoDataEfId(null); setEditandoDataEfLancamento(null); setFormDataEf('')
@@ -450,27 +441,9 @@ export default function MovimentoDiarioPage() {
     if (!p) return
     setAdiantando(true)
 
-    let query = supabase.from('lancamentos').select('id, descricao, valor')
-      .eq('tipo', 'receita').eq('dentista_id', l.dentista_id as string).gte('data', l.data)
-    query = l.paciente_id ? query.eq('paciente_id', l.paciente_id) : query.is('paciente_id', null)
-    const { data: candidatos, error: erroBusca } = await query
-    if (erroBusca) { setErro(erroBusca.message); setAdiantando(false); setConfirmandoAdiantarId(null); return }
-
-    const futuras = (candidatos ?? []).filter(c => {
-      if (c.id === l.id) return false
-      const pc = parseParcela(c.descricao)
-      return !!pc && pc.base === p.base && pc.n === p.n && pc.i > p.i
-    })
-
-    const novoValor     = Math.round((Number(l.valor) + futuras.reduce((s, c) => s + Number(c.valor), 0)) * 100) / 100
-    const novaDescricao = `${p.base} (adiantado)`
-
-    if (futuras.length) {
-      const { error } = await supabase.from('lancamentos').delete().in('id', futuras.map(f => f.id))
-      if (error) { setErro(error.message); setAdiantando(false); setConfirmandoAdiantarId(null); return }
-    }
-    const { error } = await supabase.from('lancamentos').update({ valor: novoValor, descricao: novaDescricao }).eq('id', l.id)
-    if (error) { setErro(error.message); setAdiantando(false); setConfirmandoAdiantarId(null); return }
+    const r = await adiantarParcelasAction(l.id)
+    if (!r.ok) { setErro(r.erro); setAdiantando(false); setConfirmandoAdiantarId(null); return }
+    const { valor: novoValor, descricao: novaDescricao } = r.data
 
     const atualiza = (arr: Lancamento[]) => arr.map(x => x.id === l.id ? { ...x, valor: novoValor, descricao: novaDescricao } : x)
     if (origem === 'dia') setLancamentosDia(prev => atualiza(prev))
@@ -508,36 +481,16 @@ export default function MovimentoDiarioPage() {
         dentista_id:             form.tipo === 'receita' ? (form.dentista_id || null) : null,
         dentista_responsavel_id: despComDentista ? form.dentista_responsavel_id : null,
       }
-      const { error } = await supabase.from('lancamentos').update(payload).eq('id', editandoId)
-      if (error) { setErro(error.message); setSalvando(false); return }
-
-      // Parcelado: cola o valor editado nas demais parcelas da mesma venda/
-      // despesa — o valor corrigido vale pra todas, não só pra essa parcela.
-      const idsAlterados = [editandoId]
-      if (editandoLancamento) {
-        const p = parseParcela(editandoLancamento.descricao)
-        if (p) {
-          const irmas = await buscarIrmasParcela(editandoLancamento, p)
-          if (irmas.length) {
-            await supabase.from('lancamentos').update({ valor: payload.valor }).in('id', irmas.map(c => c.id))
-            const idsIrmaos = irmas.map(c => c.id)
-            idsAlterados.push(...idsIrmaos)
-            setLancamentosDia(prev => prev.map(l => idsIrmaos.includes(l.id) ? { ...l, valor: payload.valor } : l))
-            setLancamentosMes(prev => prev.map(l => idsIrmaos.includes(l.id) ? { ...l, valor: payload.valor } : l))
-          }
-        }
-      }
-
-      // Repasses guardam o valor em R$: recalcula pelo percentual (mesma
-      // função usada na página financeira do dentista).
-      try { await recalcularRepasses(idsAlterados, payload.valor, payload.forma) }
-      catch (e) { setErro(e instanceof Error ? `Lançamento salvo, mas falhou ao recalcular repasses: ${e.message}` : 'Falha ao recalcular repasses'); setSalvando(false); return }
+      // O servidor grava, cola o valor nas parcelas-irmãs (o valor corrigido
+      // vale pra todas) e recalcula os repasses pelo percentual.
+      const r = await atualizarLancamento(editandoId, payload)
+      if (!r.ok) { setErro(r.erro); setSalvando(false); return }
+      const idsIrmaos = r.data.ids.filter(id => id !== editandoId)
+      if (idsIrmaos.length) setLancamentosMes(prev => prev.map(l => idsIrmaos.includes(l.id) ? { ...l, valor: r.data.valor } : l))
 
       const dataHoje = toISO(ano, mes, diaSelecionado)
-      const { data: atualizado } = await supabase.from('lancamentos')
-        .select('*, pacientes(nome), destinatarios(nome, tipo), dentistas!dentista_id(nome), dentistas_responsavel:dentistas!dentista_responsavel_id(nome)')
-        .eq('data', dataHoje).order('created_at')
-      if (atualizado) setLancamentosDia(atualizado as Lancamento[])
+      const atualizado = await listarLancamentosPeriodo(dataHoje, dataHoje)
+      if (atualizado.ok) setLancamentosDia(atualizado.data)
       setEditandoId(null); setEditandoLancamento(null); setForm(formVazio); setBuscaPaciente(''); setSalvando(false); setModal(false)
       return
     }
@@ -576,14 +529,12 @@ export default function MovimentoDiarioPage() {
       }
     })
 
-    const { error } = await supabase.from('lancamentos').insert(inserts)
-    if (error) { setErro(error.message); setSalvando(false); return }
+    const criado = await criarLancamentos(inserts)
+    if (!criado.ok) { setErro(criado.erro); setSalvando(false); return }
 
     const dataHoje = toISO(ano, mes, diaSelecionado)
-    const { data: novo } = await supabase.from('lancamentos')
-      .select('*, pacientes(nome), destinatarios(nome, tipo), dentistas!dentista_id(nome), dentistas_responsavel:dentistas!dentista_responsavel_id(nome)')
-      .eq('data', dataHoje).order('created_at')
-    if (novo) setLancamentosDia(novo as Lancamento[])
+    const novo = await listarLancamentosPeriodo(dataHoje, dataHoje)
+    if (novo.ok) setLancamentosDia(novo.data)
 
     const prefixMes = `${ano}-${String(mes + 1).padStart(2, '0')}`
     const novoDots  = inserts.filter(l => l.data.startsWith(prefixMes)).map(l => l.data)
@@ -595,10 +546,9 @@ export default function MovimentoDiarioPage() {
   async function salvarPaciente() {
     if (!formPaciente.nome.trim()) return
     setSalvandoPaciente(true)
-    const { data, error } = await supabase.from('pacientes')
-      .insert(formPaciente)
-      .select('id, nome').single()
-    if (error) { setSalvandoPaciente(false); return }
+    const r = await salvarPacienteAction(null, formPaciente)
+    if (!r.ok) { setErro(r.erro); setSalvandoPaciente(false); return }
+    const data = { id: r.data.id, nome: r.data.nome }
     setPacientes(prev => [...prev, data].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')))
     setForm(f => {
       const next = { ...f, paciente_id: data.id }
@@ -613,11 +563,10 @@ export default function MovimentoDiarioPage() {
   async function salvarDestinatario() {
     if (!formDestinatario.nome.trim()) return
     setSalvandoDestinatario(true)
-    const { data, error } = await supabase.from('destinatarios')
-      .insert({ nome: formDestinatario.nome.trim(), tipo: formDestinatario.tipo })
-      .select('id, nome, tipo').single()
-    if (error) { setSalvandoDestinatario(false); return }
-    setDestinatarios(prev => [...prev, data as Destinatario].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')))
+    const r = await criarDestinatario(formDestinatario.nome, formDestinatario.tipo as 'dentista' | 'empresa')
+    if (!r.ok) { setErro(r.erro); setSalvandoDestinatario(false); return }
+    const data = r.data
+    setDestinatarios(prev => [...prev, data].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')))
     setForm(f => ({ ...f, destinatario_id: data.id }))
     setFormDestinatario({ nome: '', tipo: 'dentista' })
     setSalvandoDestinatario(false); setModalDestinatario(false)
@@ -626,7 +575,8 @@ export default function MovimentoDiarioPage() {
   async function limparDia() {
     if (!diaSelecionado) return
     const ids = lancamentosDia.map(l => l.id)
-    await supabase.from('lancamentos').delete().in('id', ids)
+    const r = await removerLancamentos(ids)
+    if (!r.ok) { setErro(r.erro); setConfirmarLimparDia(false); return }
     setLancamentosDia([])
     setDiasComMovimento(prev => { const n = new Set(prev); n.delete(toISO(ano, mes, diaSelecionado)); return n })
     setConfirmarLimparDia(false)
@@ -634,8 +584,9 @@ export default function MovimentoDiarioPage() {
   }
 
   async function remover(id: string, origem: 'dia' | 'mes') {
-    await supabase.from('lancamentos').delete().eq('id', id)
+    const r = await removerLancamentos([id])
     setConfirmandoId(null)
+    if (!r.ok) { setErro(r.erro); return }
     if (origem === 'dia') {
       const novos = lancamentosDia.filter(l => l.id !== id)
       setLancamentosDia(novos)

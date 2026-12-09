@@ -1,7 +1,10 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase'
+import {
+  carregarConfigRateio, carregarRateioMes, definirParticipacaoRateio, lancarDespesaComum,
+  salvarDespesaComum, definirDespesaComumAtiva, fecharRateioMes,
+} from '@/app/actions/financeiro'
 
 const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']
 const FORMAS = ['Boleto', 'Pix', 'Dinheiro', 'Cartão Crédito', 'Cartão Débito', 'Débito Automático']
@@ -29,16 +32,7 @@ function toISO(ano: number, mes: number, dia: number) {
   return `${ano}-${String(mes + 1).padStart(2, '0')}-${String(dia).padStart(2, '0')}`
 }
 
-function addDiasISO(dataISO: string, dias: number) {
-  const [a, m, d] = dataISO.split('-').map(Number)
-  const dt = new Date(a, m - 1, d + dias)
-  return toISO(dt.getFullYear(), dt.getMonth(), dt.getDate())
-}
 
-// Descrição dos lançamentos 'Interno' gerados pelo "Fechar Mês". O nome
-// antigo continua reconhecido pra achar fechamentos feitos antes da troca.
-const descFechamento       = (mes: number, ano: number) => `Rateio - ${MESES[mes]}/${ano}`
-const descFechamentoAntiga = (mes: number, ano: number) => `Despesas Comuns - ${MESES[mes]}/${ano}`
 
 const formVazio = { descricao: '', valor: '', dia_vencimento: '', categoria_id: '' }
 const lancVazio = { valor: '', forma: 'Boleto', data: '' }
@@ -73,51 +67,24 @@ export default function DespesasComuns() {
   const [erroFechamento, setErroFechamento] = useState<string | null>(null)
 
   useEffect(() => {
-    Promise.all([
-      supabase.from('dentistas').select('*').order('nome'),
-      supabase.from('categorias_despesa_comum').select('*').order('ordem'),
-      supabase.from('despesas_comuns').select('*').order('descricao'),
-    ]).then(([{ data: dent }, { data: cat }, { data: desp }]) => {
-      if (dent) setDentistas(dent)
-      if (cat) setCategorias(cat)
-      if (desp) setDespesas(desp)
+    carregarConfigRateio().then(r => {
+      if (r.ok) {
+        setDentistas(r.data.dentistas)
+        setCategorias(r.data.categorias)
+        setDespesas(r.data.despesas)
+      } else setErroFechamento(r.erro)
       setLoading(false)
     })
   }, [])
 
   useEffect(() => {
-    const inicio = toISO(ano, mes, 1)
-    const fim    = toISO(ano, mes, new Date(ano, mes + 1, 0).getDate())
     // Despesas contam pelo mês de competência (data_efetiva quando houver —
-    // ex. salário, pago no dia 05 do mês seguinte mas que pertence ao mês
-    // anterior), então a busca vai até o mês seguinte e o filtro final é
-    // feito em memória.
-    const fimBusca = addDiasISO(fim, 62)
-    const naCompetencia = (l: { data: string; data_efetiva: string | null }) => {
-      const ef = l.data_efetiva ?? l.data
-      return ef >= inicio && ef <= fim
-    }
-    Promise.all([
-      supabase.from('lancamentos')
-        .select('id, data, valor, despesa_comum_id, data_efetiva')
-        .not('despesa_comum_id', 'is', null)
-        .gte('data', inicio).lte('data', fimBusca),
-      supabase.from('lancamentos')
-        .select('id, data, descricao, valor, forma, data_efetiva')
-        .eq('tipo', 'despesa')
-        .is('dentista_id', null)
-        .is('dentista_responsavel_id', null)
-        .is('despesa_comum_id', null)
-        .gte('data', inicio).lte('data', fimBusca)
-        .order('data', { ascending: false }),
-      supabase.from('lancamentos')
-        .select('id')
-        .eq('tipo', 'despesa').eq('forma', 'Interno').eq('data', fim)
-        .in('descricao', [descFechamento(mes, ano), descFechamentoAntiga(mes, ano)]),
-    ]).then(([{ data: lanc }, { data: av }, { data: fech }]) => {
-      if (lanc) setLancamentos((lanc as LancRef[]).filter(naCompetencia))
-      if (av)   setAvulsas((av as LancAvulsa[]).filter(naCompetencia))
-      setFechamentoIds((fech ?? []).map(f => f.id as string))
+    // ex. salário, pago no dia 05 do mês seguinte); o filtro é no servidor.
+    carregarRateioMes(ano, mes).then(r => {
+      if (!r.ok) { setErroFechamento(r.erro); return }
+      setLancamentos(r.data.lancamentos)
+      setAvulsas(r.data.avulsas)
+      setFechamentoIds(r.data.fechamentoIds)
     })
   }, [mes, ano])
 
@@ -129,7 +96,8 @@ export default function DespesasComuns() {
 
   async function toggleParticipacao(d: Dentista) {
     const novo = !d.participa_despesas_comuns
-    await supabase.from('dentistas').update({ participa_despesas_comuns: novo }).eq('id', d.id)
+    const r = await definirParticipacaoRateio(d.id, novo)
+    if (!r.ok) { setErroFechamento(r.erro); return }
     setDentistas(prev => prev.map(x => x.id === d.id ? { ...x, participa_despesas_comuns: novo } : x))
   }
 
@@ -171,13 +139,10 @@ export default function DespesasComuns() {
   async function lancar(d: DespesaComum) {
     if (!formLanc.valor || !formLanc.data) return
     setSalvandoLanc(true)
-    const { data, error } = await supabase.from('lancamentos').insert({
-      tipo: 'despesa', descricao: d.descricao,
-      valor: parseFloat(formLanc.valor), forma: formLanc.forma,
-      data: formLanc.data, despesa_comum_id: d.id,
-    }).select('id, data, valor, despesa_comum_id, data_efetiva').single()
-    if (!error && data) {
-      const l = data as LancRef
+    const r = await lancarDespesaComum(d.id, { valor: parseFloat(formLanc.valor), forma: formLanc.forma, data: formLanc.data })
+    if (!r.ok) setErroFechamento(r.erro)
+    else {
+      const l: LancRef = r.data
       const ef = l.data_efetiva ?? l.data
       const inicio = toISO(ano, mes, 1)
       const fim    = toISO(ano, mes, new Date(ano, mes + 1, 0).getDate())
@@ -206,13 +171,10 @@ export default function DespesasComuns() {
       dia_vencimento: form.dia_vencimento ? parseInt(form.dia_vencimento) : null,
       categoria_id: form.categoria_id || null,
     }
-    if (editId) {
-      await supabase.from('despesas_comuns').update(payload).eq('id', editId)
-      setDespesas(prev => prev.map(d => d.id === editId ? { ...d, ...payload } : d))
-    } else {
-      const { data, error } = await supabase.from('despesas_comuns').insert(payload).select('*').single()
-      if (!error && data) setDespesas(prev => [...prev, data])
-    }
+    const r = await salvarDespesaComum(editId, payload)
+    if (!r.ok) setErroFechamento(r.erro)
+    else if (editId) setDespesas(prev => prev.map(d => d.id === editId ? r.data : d))
+    else setDespesas(prev => [...prev, r.data])
     setForm(formVazio); setEditId(null); setModal(false); setSalvando(false)
   }
 
@@ -226,39 +188,19 @@ export default function DespesasComuns() {
     if (totalMes === 0) return
     setFechando(true)
     setErroFechamento(null)
-    const share     = Math.round(totalMes / nPart * 100) / 100
-    const ultimoDia = new Date(ano, mes + 1, 0).getDate()
-    const data      = toISO(ano, mes, ultimoDia)
-    const descricao = descFechamento(mes, ano)
-
-    if (fechamentoIds.length > 0) {
-      const { error } = await supabase.from('lancamentos').delete().in('id', fechamentoIds)
-      if (error) {
-        setErroFechamento('Não foi possível remover o fechamento anterior. Nada foi alterado.')
-        setFechando(false)
-        return
-      }
-      setFechamentoIds([])
-    }
-
-    const { data: novos, error } = await supabase.from('lancamentos')
-      .insert(participantes.map(d => ({
-        tipo: 'despesa', descricao, valor: share,
-        forma: 'Interno', data, dentista_id: d.id,
-      })))
-      .select('id')
-    if (error || !novos) {
-      setErroFechamento('Erro ao gravar o rateio. Tente fechar o mês novamente.')
-    } else {
-      setFechamentoIds(novos.map(n => n.id as string))
-    }
+    // O servidor recalcula o total do mês e grava uma cota 'Interno' por
+    // participante, substituindo um fechamento anterior do mesmo mês.
+    const r = await fecharRateioMes(ano, mes)
+    if (!r.ok) setErroFechamento(r.erro)
+    else setFechamentoIds(r.data)
     setConfirmandoFechamento(false)
     setFechando(false)
   }
 
   async function toggleAtivo(d: DespesaComum) {
     const novo = !d.ativo
-    await supabase.from('despesas_comuns').update({ ativo: novo }).eq('id', d.id)
+    const r = await definirDespesaComumAtiva(d.id, novo)
+    if (!r.ok) { setErroFechamento(r.erro); return }
     setDespesas(prev => prev.map(x => x.id === d.id ? { ...x, ativo: novo } : x))
   }
 

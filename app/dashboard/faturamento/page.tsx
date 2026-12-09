@@ -1,8 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase'
-import { buscarTodos } from '@/lib/celos'
+import { carregarFaturamento } from '@/app/actions/financeiro'
 import BarrasMensais from '@/components/BarrasMensais'
 
 const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']
@@ -43,26 +42,12 @@ export default function FaturamentoPage() {
 
   useEffect(() => {
     let cancelado = false
-    Promise.all([
-      buscarTodos<Receita>((de, ate) => supabase.from('lancamentos')
-        .select('data, valor, forma, dentista_id, dentistas:dentistas!dentista_id(nome)')
-        .eq('tipo', 'receita').gte('data', `${ano}-01-01`).lte('data', `${ano}-12-31`)
-        .order('data').range(de, ate) as unknown as PromiseLike<{ data: Receita[] | null; error: { message: string } | null }>),
-      buscarTodos<{ valor: number }>((de, ate) => supabase.from('lancamentos')
-        .select('valor')
-        .eq('tipo', 'receita').gte('data', `${ano - 1}-01-01`).lte('data', `${ano - 1}-12-31`)
-        .range(de, ate)),
-    ])
-      .then(([receitas, anterior]) => {
-        if (cancelado) return
-        setDados({
-          ano,
-          receitas: receitas.map(r => ({ ...r, valor: Number(r.valor) })),
-          totalAnoAnterior: anterior.reduce((s, r) => s + Number(r.valor), 0),
-          erro: null,
-        })
-      })
-      .catch((e: Error) => { if (!cancelado) setDados({ ano, receitas: [], totalAnoAnterior: 0, erro: e.message }) })
+    carregarFaturamento(ano).then(r => {
+      if (cancelado) return
+      setDados(r.ok
+        ? { ano, receitas: r.data.receitas, totalAnoAnterior: r.data.totalAnoAnterior, erro: null }
+        : { ano, receitas: [], totalAnoAnterior: 0, erro: r.erro })
+    })
     return () => { cancelado = true }
   }, [ano])
 

@@ -1,12 +1,12 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase'
+import { listarDentistasCelos, listarGuiasCelos, salvarGuiaCelos, excluirGuiaCelos, importarGuiasCelos } from '@/app/actions/celos'
 import { useSession } from '@/app/dashboard/SessionProvider'
 import { IMPOSTO_NF_PCT } from '@/lib/financeiro'
 import {
   type GuiaCelos, type AbaImportada,
-  loteDe, intervaloLote, buscarTodos, parseValor, normalizarNome, lerAbaFichas, DIA_CORTE_CELOS,
+  loteDe, intervaloLote, parseValor, normalizarNome, lerAbaFichas, DIA_CORTE_CELOS,
 } from '@/lib/celos'
 import BarrasMensais from '@/components/BarrasMensais'
 
@@ -60,23 +60,18 @@ export default function CelosPage() {
   const [importMsg, setImportMsg] = useState<string | null>(null)
 
   useEffect(() => {
-    let q = supabase.from('dentistas').select('id, nome').order('nome')
-    q = souDentista && session?.dentistaId ? q.eq('id', session.dentistaId) : q.eq('ativo', true)
-    q.then(({ data }) => { if (data) setDentistas(data) })
-  }, [souDentista, session?.dentistaId])
+    listarDentistasCelos().then(r => { if (r.ok) setDentistas(r.data) })
+  }, [])
 
   useEffect(() => {
     let cancelado = false
     const inicio = intervaloLote(ano, 0).inicio
     const fim = intervaloLote(ano, 11).fim
-    buscarTodos<GuiaCelos>((de, ate) => {
-      let q = supabase.from('guias_celos').select('*')
-        .gte('data_conferencia', inicio).lte('data_conferencia', fim)
-      if (dentistaEfetivo !== 'todos') q = q.eq('dentista_id', dentistaEfetivo)
-      return q.order('data_conferencia', { ascending: false }).order('created_at', { ascending: false }).range(de, ate)
+    // Pro dentista, o servidor ignora o filtro e devolve só as guias dele.
+    listarGuiasCelos(inicio, fim, dentistaEfetivo).then(r => {
+      if (cancelado) return
+      setDados(r.ok ? { chave, guias: r.data, erro: null } : { chave, guias: [], erro: r.erro })
     })
-      .then(guias => { if (!cancelado) setDados({ chave, guias: guias.map(g => ({ ...g, valor: Number(g.valor) })), erro: null }) })
-      .catch((e: Error) => { if (!cancelado) setDados({ chave, guias: [], erro: e.message }) })
     return () => { cancelado = true }
   }, [chave, ano, dentistaEfetivo])
 
@@ -135,14 +130,9 @@ export default function CelosPage() {
       numero_guia: form.numero_guia.trim() || null,
       valor: Math.round(valorForm * 100) / 100,
     }
-    const { error } = editando
-      ? await supabase.from('guias_celos').update(payload).eq('id', editando.id)
-      : await supabase.from('guias_celos').insert(payload)
+    const r = await salvarGuiaCelos(editando?.id ?? null, payload)
     setSalvando(false)
-    if (error) {
-      setErroForm(error.code === '23505' ? 'Já existe uma guia lançada com esse número.' : error.message)
-      return
-    }
+    if (!r.ok) { setErroForm(r.erro); return }
     // Leva a tela pro lote da guia salva, pra ela aparecer na lista.
     const l = loteDe(payload.data_conferencia)
     setAno(l.ano); setMes(l.mes)
@@ -152,9 +142,9 @@ export default function CelosPage() {
   async function excluir() {
     if (!editando || !confirm(`Excluir a guia de ${editando.paciente_nome}?`)) return
     setSalvando(true)
-    const { error } = await supabase.from('guias_celos').delete().eq('id', editando.id)
+    const r = await excluirGuiaCelos(editando.id)
     setSalvando(false)
-    if (error) { setErroForm(error.message); return }
+    if (!r.ok) { setErroForm(r.erro); return }
     setModal(false); setVersao(v => v + 1)
   }
 
@@ -184,32 +174,13 @@ export default function CelosPage() {
   async function confirmarImportacao() {
     if (!importAbas) return
     setImportando(true); setImportMsg(null)
-    try {
-      const existentes = new Set(
-        (await buscarTodos<{ numero_guia: string | null }>((de, ate) =>
-          supabase.from('guias_celos').select('numero_guia').not('numero_guia', 'is', null).range(de, ate)))
-          .map(g => g.numero_guia),
-      )
-      let duplicadas = 0
-      const inserts: Omit<GuiaCelos, 'id' | 'created_at'>[] = []
-      for (const aba of importAbas) {
-        if (!aba.dentista_id) continue
-        for (const l of aba.linhas) {
-          if (l.numero_guia && existentes.has(l.numero_guia)) { duplicadas++; continue }
-          if (l.numero_guia) existentes.add(l.numero_guia)
-          inserts.push({ ...l, dentista_id: aba.dentista_id })
-        }
-      }
-      for (let i = 0; i < inserts.length; i += 500) {
-        const { error } = await supabase.from('guias_celos').insert(inserts.slice(i, i + 500))
-        if (error) throw new Error(`${error.message} (${i} de ${inserts.length} guias já gravadas)`)
-      }
+    const guias = importAbas.filter(a => a.dentista_id).flatMap(a => a.linhas.map(l => ({ ...l, dentista_id: a.dentista_id })))
+    const r = await importarGuiasCelos(guias)
+    if (r.ok) {
       setImportAbas(null)
-      setImportMsg(`${inserts.length} guia(s) importada(s)${duplicadas ? `, ${duplicadas} repetida(s) ignorada(s)` : ''}.`)
+      setImportMsg(`${r.data.importadas} guia(s) importada(s)${r.data.duplicadas ? `, ${r.data.duplicadas} repetida(s) ignorada(s)` : ''}.`)
       setVersao(v => v + 1)
-    } catch (e) {
-      setImportMsg(e instanceof Error ? e.message : 'Erro ao importar.')
-    }
+    } else setImportMsg(r.erro)
     setImportando(false)
   }
 

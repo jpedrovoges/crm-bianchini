@@ -3,16 +3,22 @@
 import { useState, useEffect } from 'react'
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
-import { supabase } from '@/lib/supabase'
 import ImportarCelos from './ImportarCelos'
 import { useSession } from '@/app/dashboard/SessionProvider'
 import { IMPOSTO_NF_PCT } from '@/lib/financeiro'
 import {
-  buscarFechamento, calcularFechamentoMensal, valorFinalFechamento,
+  valorFinalFechamento,
   type FechamentoRegistro, type FechamentoMensalResultado,
 } from '@/lib/fechamentoMensal'
 import FechamentoBreakdown from './FechamentoBreakdown'
-import { atualizarValorLancamento, parseParcela } from '@/lib/lancamentoValor'
+import { parseParcela } from '@/lib/lancamentoValor'
+import {
+  dadosDentista, lancamentosDentista, repassesDosLancamentos, repassesRecebidos as buscarRepassesRecebidos,
+  despesasDoResponsavel, fechamentoRegistrado, calcularFechamento, salvarDespesaResponsavel,
+  excluirLancamentosDentista, salvarValorLancamento, salvarPagamentoDentista, excluirPagamentoDentista,
+  adicionarRepasse as adicionarRepasseAction, removerRepasse as removerRepasseAction,
+} from '@/app/actions/dentista'
+import { listarDentistasAtivos } from '@/app/actions/financeiro'
 
 const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']
 const FORMAS = ['Pix', 'Dinheiro', 'Cartão Crédito', 'Cartão Débito', 'Convênio', 'Rateio', 'Desconto']
@@ -189,7 +195,7 @@ export default function DentistaFinanceiroPage() {
   useEffect(() => {
     if (periodo !== 'mes') { setFechamento(null); return }
     setVerFechamento(false)
-    buscarFechamento(dentistaId, mes, ano).then(setFechamento).catch(() => setFechamento(null))
+    fechamentoRegistrado(dentistaId, mes, ano).then(r => setFechamento(r.ok ? r.data : null))
   }, [dentistaId, mes, ano, periodo])
 
   // Valor a pagar/receber do mês, calculado ao vivo (não depende do mês
@@ -200,23 +206,21 @@ export default function DentistaFinanceiroPage() {
   useEffect(() => {
     if (periodo !== 'mes') { setFechamentoVivo(null); return }
     setCarregandoFechVivo(true)
-    calcularFechamentoMensal(dentistaId, mes, ano)
-      .then(setFechamentoVivo)
-      .catch(() => setFechamentoVivo(null))
+    calcularFechamento(dentistaId, mes, ano)
+      .then(r => setFechamentoVivo(r.ok ? r.data : null))
       .finally(() => setCarregandoFechVivo(false))
   }, [dentistaId, mes, ano, periodo, lancamentos, repasses])
 
   useEffect(() => {
-    supabase.from('dentistas').select('nome').eq('id', dentistaId).single()
-      .then(({ data }) => { if (data) setDentistaNome(data.nome) })
-    supabase.from('pagamentos_dentistas').select('*').eq('dentista_id', dentistaId)
-      .order('data', { ascending: false })
-      .then(({ data }) => { if (data) setPagamentos(data as Pagamento[]) })
+    dadosDentista(dentistaId).then(r => {
+      if (!r.ok) return
+      if (r.data.nome) setDentistaNome(r.data.nome)
+      setPagamentos(r.data.pagamentos)
+    })
   }, [dentistaId])
 
   useEffect(() => {
-    supabase.from('dentistas').select('id, nome').eq('ativo', true).order('nome')
-      .then(({ data }) => { if (data) setListaDentistas(data) })
+    listarDentistasAtivos().then(r => { if (r.ok) setListaDentistas(r.data) })
   }, [])
 
   useEffect(() => {
@@ -227,58 +231,35 @@ export default function DentistaFinanceiroPage() {
     // feito perto do fim do mês anterior (ou com data_efetiva sobrescrita
     // manualmente) só cai (dataEfetiva) dentro deste período, então precisa
     // ser buscado mesmo com data fora do range.
-    const inicioBusca = addDias(inicio, -62)
-    supabase.from('lancamentos')
-      .select('*, pacientes(nome)')
-      .eq('dentista_id', dentistaId)
-      .gte('data', inicioBusca).lte('data', fim)
-      .order('data', { ascending: false })
-      .order('created_at', { ascending: false })
-      .then(({ data }) => {
-        if (data) {
-          const doPeriodo = (data as Lancamento[]).filter(l => {
-            const ef = dataEfetiva(l)
-            return ef >= inicio && ef <= fim
-          })
-          setLancamentos(doPeriodo)
-        }
-        setLoading(false)
-      })
+    // (feito no servidor: lancamentosDentista filtra pela data efetiva)
+    lancamentosDentista(dentistaId, inicio, fim).then(r => {
+      if (r.ok) setLancamentos(r.data as unknown as Lancamento[])
+      setLoading(false)
+    })
   }, [dentistaId, mes, ano, periodo, refreshKey])
 
   // Repasses saindo: carrega para os lançamentos do período
   useEffect(() => {
     if (lancamentos.length === 0) { setRepasses({}); return }
     const ids = lancamentos.map(l => l.id)
-    supabase.from('repasses').select('*').in('lancamento_id', ids)
-      .then(({ data }) => {
-        if (!data) return
+    repassesDosLancamentos(dentistaId, ids)
+      .then(res => {
+        if (!res.ok) return
         const grouped: Record<string, Repasse[]> = {}
-        data.forEach(r => {
+        res.data.forEach(r => {
           if (!grouped[r.lancamento_id]) grouped[r.lancamento_id] = []
           grouped[r.lancamento_id].push(r as Repasse)
         })
         setRepasses(grouped)
       })
-  }, [lancamentos])
+  }, [lancamentos, dentistaId])
 
   // Repasses chegando: todos onde este dentista é destino, filtrados pelo período
   useEffect(() => {
     const inicio = periodo === 'mes' ? toISO(ano, mes, 1) : `${ano}-01-01`
     const fim    = periodo === 'mes' ? toISO(ano, mes, new Date(ano, mes + 1, 0).getDate()) : `${ano}-12-31`
-    supabase
-      .from('repasses')
-      .select('*, lancamento:lancamentos!lancamento_id(data, descricao, forma), origem:dentistas!dentista_origem_id(nome)')
-      .eq('dentista_destino_id', dentistaId)
-      .then(({ data }) => {
-        if (!data) return
-        const filtrado = (data as RepasseRecebido[]).filter(r => {
-          if (!r.lancamento?.data || !r.lancamento?.forma) return false
-          const ef = dataEfetiva(r.lancamento)
-          return ef >= inicio && ef <= fim
-        })
-        setRepassesRecebidos(filtrado)
-      })
+    buscarRepassesRecebidos(dentistaId, inicio, fim)
+      .then(r => { if (r.ok) setRepassesRecebidos(r.data as RepasseRecebido[]) })
   }, [dentistaId, mes, ano, periodo, refreshKey])
 
   // Despesas do movimento diário onde este dentista é o responsável
@@ -287,18 +268,8 @@ export default function DentistaFinanceiroPage() {
     const fim    = periodo === 'mes' ? toISO(ano, mes, new Date(ano, mes + 1, 0).getDate()) : `${ano}-12-31`
     // Mesmo critério do fechamento (lib/fechamentoMensal): conta pela data
     // efetiva, então busca com folga antes do início e filtra em memória.
-    supabase.from('lancamentos')
-      .select('id, data, descricao, valor, forma, data_efetiva')
-      .eq('dentista_responsavel_id', dentistaId)
-      .eq('tipo', 'despesa')
-      .gte('data', addDias(inicio, -62)).lte('data', fim)
-      .order('data', { ascending: false })
-      .then(({ data }) => {
-        if (data) setDespesasResponsavel((data as DespesaResponsavel[]).filter(d => {
-          const ef = dataEfetiva(d)
-          return ef >= inicio && ef <= fim
-        }))
-      })
+    despesasDoResponsavel(dentistaId, inicio, fim)
+      .then(r => { if (r.ok) setDespesasResponsavel(r.data) })
   }, [dentistaId, mes, ano, periodo, refreshKey])
 
   function mesAnterior() { if (mes === 0) { setMes(11); setAno(a => a - 1) } else setMes(m => m - 1) }
@@ -312,20 +283,18 @@ export default function DentistaFinanceiroPage() {
     if (!editDespesa.descricao.trim() || !Number.isFinite(valor) || valor <= 0 || !editDespesa.data) return
     setSalvandoDespesa(true)
     setErroDespesa(null)
-    const { error } = await supabase.from('lancamentos')
-      .update({ descricao: editDespesa.descricao.trim(), valor, data: editDespesa.data })
-      .eq('id', editDespesa.id)
+    const r = await salvarDespesaResponsavel(editDespesa.id, { descricao: editDespesa.descricao, valor, data: editDespesa.data })
     setSalvandoDespesa(false)
-    if (error) { setErroDespesa('Não foi possível salvar a despesa. Tente novamente.'); return }
+    if (!r.ok) { setErroDespesa('Não foi possível salvar a despesa. Tente novamente.'); return }
     setEditDespesa(null)
     setRefreshKey(k => k + 1)
   }
 
   async function excluirDespesa(id: string) {
     setErroDespesa(null)
-    const { error } = await supabase.from('lancamentos').delete().eq('id', id)
+    const r = await excluirLancamentosDentista([id])
     setConfirmandoDespId(null)
-    if (error) { setErroDespesa('Não foi possível excluir a despesa. Tente novamente.'); return }
+    if (!r.ok) { setErroDespesa('Não foi possível excluir a despesa. Tente novamente.'); return }
     setDespesasResponsavel(prev => prev.filter(d => d.id !== id))
     setRefreshKey(k => k + 1)
   }
@@ -339,12 +308,9 @@ export default function DentistaFinanceiroPage() {
     if (!Number.isFinite(valor) || valor <= 0) { setErroValor('Informe um valor maior que zero.'); return }
     setSalvandoValor(true)
     setErroValor(null)
-    try {
-      await atualizarValorLancamento(l, valor)
-      setEditValor(null)
-    } catch (e) {
-      setErroValor(e instanceof Error ? `Não foi possível salvar: ${e.message}` : 'Não foi possível salvar.')
-    }
+    const r = await salvarValorLancamento(l.id, valor)
+    if (r.ok) setEditValor(null)
+    else setErroValor(`Não foi possível salvar: ${r.erro}`)
     setSalvandoValor(false)
     setRefreshKey(k => k + 1)
   }
@@ -352,21 +318,18 @@ export default function DentistaFinanceiroPage() {
   async function salvarPagamento() {
     if (!formPag.valor || !formPag.data) return
     setSalvandoPag(true)
-    const { data, error } = await supabase.from('pagamentos_dentistas').insert({
-      dentista_id: dentistaId,
-      valor: parseFloat(formPag.valor),
-      forma: formPag.forma,
-      descricao: formPag.descricao.trim() || null,
-      data: formPag.data,
-    }).select('*').single()
-    if (!error && data) setPagamentos(prev => [data as Pagamento, ...prev])
+    const r = await salvarPagamentoDentista(dentistaId, {
+      valor: parseFloat(formPag.valor), forma: formPag.forma, descricao: formPag.descricao, data: formPag.data,
+    })
+    if (r.ok) setPagamentos(prev => [r.data, ...prev])
     setFormPag({ valor: '', forma: 'Pix', descricao: '', data: '' })
     setModalPagamento(false)
     setSalvandoPag(false)
   }
 
   async function excluirPagamento(id: string) {
-    await supabase.from('pagamentos_dentistas').delete().eq('id', id)
+    const r = await excluirPagamentoDentista(id)
+    if (!r.ok) return
     setPagamentos(prev => prev.filter(p => p.id !== id))
     setConfirmandoPagId(null)
   }
@@ -385,24 +348,20 @@ export default function DentistaFinanceiroPage() {
     if (!lanc) return
     const pct = parseFloat(formRepasse.percentual)
     if (isNaN(pct) || pct <= 0 || pct > 100) return
-    const valor = Math.round((baseRepasse(lanc) * pct / 100) * 100) / 100
+    // O valor em R$ é calculado no servidor (mesma regra de baseRepasse).
     setSalvandoRepasse(true)
-    const { data, error } = await supabase.from('repasses').insert({
-      lancamento_id: lancId,
-      dentista_origem_id: dentistaId,
-      dentista_destino_id: formRepasse.destinoId,
-      percentual: pct,
-      valor,
-    }).select('*').single()
-    if (!error && data) {
-      setRepasses(prev => ({ ...prev, [lancId]: [...(prev[lancId] ?? []), data as Repasse] }))
+    const r = await adicionarRepasseAction(lancId, formRepasse.destinoId, pct)
+    if (r.ok) {
+      const novo = r.data
+      setRepasses(prev => ({ ...prev, [lancId]: [...(prev[lancId] ?? []), novo] }))
     }
     setFormRepasse(null)
     setSalvandoRepasse(false)
   }
 
   async function removerRepasse(lancId: string, repasseId: string) {
-    await supabase.from('repasses').delete().eq('id', repasseId)
+    const r = await removerRepasseAction(repasseId)
+    if (!r.ok) return
     setRepasses(prev => ({ ...prev, [lancId]: (prev[lancId] ?? []).filter(r => r.id !== repasseId) }))
   }
 
@@ -831,7 +790,8 @@ export default function DentistaFinanceiroPage() {
                                 <button
                                   onClick={async () => {
                                     const ids = movs.map(l => l.id)
-                                    await supabase.from('lancamentos').delete().in('id', ids)
+                                    const r = await excluirLancamentosDentista(ids)
+                                    if (!r.ok) return
                                     setLancamentos(prev => prev.filter(l => !ids.includes(l.id)))
                                     setConfirmarLimparData(null)
                                   }}
@@ -919,7 +879,8 @@ export default function DentistaFinanceiroPage() {
                                       <button
                                         onClick={async e => {
                                           e.stopPropagation()
-                                          await supabase.from('lancamentos').delete().eq('id', l.id)
+                                          const r = await excluirLancamentosDentista([l.id])
+                                          if (!r.ok) return
                                           setLancamentos(prev => prev.filter(x => x.id !== l.id))
                                           setConfirmandoId(null)
                                         }}

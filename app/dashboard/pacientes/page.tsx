@@ -1,25 +1,8 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase'
+import { listarPacientes, salvarPaciente, removerPaciente, type Paciente } from '@/app/actions/cadastros'
 import { formatarNome, formatarCpf } from '@/lib/formatarNome'
-
-type Paciente = {
-  id: string
-  nome: string
-  telefone: string
-  email: string
-  cpf: string
-  data_nascimento: string
-  observacoes: string
-  cep: string
-  endereco: string
-  numero: string
-  complemento: string
-  bairro: string
-  cidade: string
-  estado: string
-}
 
 const AVATARES = [
   'bg-emerald-950/60 text-emerald-400',
@@ -53,12 +36,11 @@ export default function PacientesPage() {
   const [erro, setErro]           = useState<string | null>(null)
 
   useEffect(() => {
-    supabase.from('pacientes').select('*').order('nome', { ascending: true })
-      .then(({ data, error }) => {
-        if (error) setErro(error.message)
-        else setPacientes(data ?? [])
-        setLoading(false)
-      })
+    listarPacientes().then(r => {
+      if (r.ok) setPacientes(r.data)
+      else setErro(r.erro)
+      setLoading(false)
+    })
   }, [])
 
   function abrirNovo() {
@@ -99,22 +81,17 @@ export default function PacientesPage() {
   async function salvar() {
     if (!form.nome.trim()) return
     setSalvando(true); setErro(null)
-    if (selecionado) {
-      const { error } = await supabase.from('pacientes').update(form).eq('id', selecionado.id)
-      if (error) { setErro(error.message); setSalvando(false); return }
-      setPacientes(prev => prev.map(p => p.id === selecionado.id ? { ...p, ...form } : p))
-    } else {
-      const { data, error } = await supabase.from('pacientes').insert(form).select().single()
-      if (error) { setErro(error.message); setSalvando(false); return }
-      setPacientes(prev => [...prev, data])
-    }
+    const r = await salvarPaciente(selecionado?.id ?? null, form)
+    if (!r.ok) { setErro(r.erro); setSalvando(false); return }
+    if (selecionado) setPacientes(prev => prev.map(p => p.id === selecionado.id ? r.data : p))
+    else setPacientes(prev => [...prev, r.data])
     setSalvando(false); setModal(false)
   }
 
   async function remover(id: string) {
     setSalvando(true)
-    const { error } = await supabase.from('pacientes').delete().eq('id', id)
-    if (error) { setErro('Erro ao excluir paciente.'); setSalvando(false); return }
+    const r = await removerPaciente(id)
+    if (!r.ok) { setErro(r.erro === 'Sem permissão para esta ação.' ? r.erro : 'Erro ao excluir paciente.'); setSalvando(false); return }
     setPacientes(prev => prev.filter(p => p.id !== id))
     setSalvando(false); setModal(false)
   }

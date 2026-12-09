@@ -1,9 +1,8 @@
 'use client'
 
 import { useState, useEffect, useRef } from 'react'
-import { supabase } from '@/lib/supabase'
+import { importarPagamentoCelos, nomeRecebedorComissaoCelos } from '@/app/actions/dentista'
 import { IMPOSTO_NF_PCT } from '@/lib/financeiro'
-import { descricaoComissaoCelos } from '@/lib/fechamentoMensal'
 
 const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']
 
@@ -41,27 +40,19 @@ function parseCurrency(val: unknown): number {
   return parseFloat(s) || 0
 }
 
-export default function ImportarCelos({ dentistaId, dentistaNome, mes, ano, onImportado }: Props) {
+export default function ImportarCelos({ dentistaId, mes, ano, onImportado }: Props) {
   const [modal, setModal]             = useState(false)
   const [processando, setProcessando] = useState(false)
   const [salvando, setSalvando]       = useState(false)
   const [erro, setErro]               = useState<string | null>(null)
   const [linhas, setLinhas]           = useState<LinhaPreview[]>([])
   const [pctDesconto, setPctDesconto] = useState('0')
-  const [marcoId, setMarcoId]         = useState<string | null>(null)
   const [marcoNome, setMarcoNome]     = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    supabase.from('dentistas').select('id, nome').eq('ativo', true)
-      .then(({ data }) => {
-        if (!data) return
-        const marco = data.find(d => {
-          const n = normalize(d.nome)
-          return n.includes('bianchini') || (n.includes('marco') && n.includes('aurelio'))
-        })
-        if (marco) { setMarcoId(marco.id); setMarcoNome(marco.nome) }
-      })
+    // Quem recebe a comissão (Marco) é resolvido no servidor.
+    nomeRecebedorComissaoCelos().then(r => { if (r.ok) setMarcoNome(r.data) })
   }, [])
 
   const desconto = parseFloat(pctDesconto) || 0
@@ -137,39 +128,10 @@ export default function ImportarCelos({ dentistaId, dentistaNome, mes, ano, onIm
     // é o dia em que a planilha foi de fato enviada/lançada.
     const dataImportacao = hojeISO()
 
-    // Lançamentos do próprio dentista (valor líquido)
-    const insertsD = linhas.map(l => ({
-      tipo:        'receita',
-      descricao:   l.paciente_nome,
-      valor:       Math.round(calcLiquido(l.valor_bruto) * 100) / 100,
-      forma:       'Convênio',
-      data:        dataImportacao,
-      dentista_id: dentistaId,
-      categoria:   'procedimento',
-      observacao:  l.guia ? `Guia ${l.guia}` : null,
-    }))
-
-    const { error: errD } = await supabase.from('lancamentos').insert(insertsD)
-    if (errD) { setErro(errD.message); setSalvando(false); return }
-
-    // Um único lançamento acumulado para o dentista que recebe a comissão
-    if (marcoId && desconto > 0) {
-      const totalComissao = Math.round(
-        linhas.reduce((s, l) => s + calcDescontoValor(l.valor_bruto), 0) * 100
-      ) / 100
-      const { error: errM } = await supabase.from('lancamentos').insert({
-        tipo:        'receita',
-        descricao:   descricaoComissaoCelos(dentistaNome),
-        valor:       totalComissao,
-        forma:       'Convênio',
-        data:        dataImportacao,
-        dentista_id: marcoId,
-        comissao_origem_dentista_id: dentistaId,
-        categoria:   'procedimento',
-        observacao:  null,
-      })
-      if (errM) { setErro(errM.message); setSalvando(false); return }
-    }
+    // O servidor grava o líquido de cada guia pro dentista e o lançamento
+    // acumulado da comissão pro Marco, recalculando os valores.
+    const r = await importarPagamentoCelos(dentistaId, linhas, desconto, dataImportacao)
+    if (!r.ok) { setErro(r.erro); setSalvando(false); return }
 
     setSalvando(false); setModal(false); setLinhas([])
     onImportado()

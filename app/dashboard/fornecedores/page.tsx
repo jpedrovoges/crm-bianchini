@@ -1,9 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase'
-
-type Fornecedor = { id: string; nome: string; ativo: boolean }
+import { listarFornecedores, salvarFornecedor, definirFornecedorAtivo, type Fornecedor } from '@/app/actions/cadastros'
 
 const AVATARES = [
   'bg-amber-950/60 text-amber-400',
@@ -30,12 +28,11 @@ export default function FornecedoresPage() {
   const [erro, setErro]                 = useState<string | null>(null)
 
   useEffect(() => {
-    supabase.from('destinatarios').select('id, nome, ativo').eq('tipo', 'empresa').order('nome')
-      .then(({ data, error }) => {
-        if (error) setErro(error.message)
-        else setFornecedores(data ?? [])
-        setLoading(false)
-      })
+    listarFornecedores().then(r => {
+      if (r.ok) setFornecedores(r.data)
+      else setErro(r.erro)
+      setLoading(false)
+    })
   }, [])
 
   function abrirNovo() { setErro(null); setNome(''); setSelecionado(null); setModal(true) }
@@ -44,22 +41,17 @@ export default function FornecedoresPage() {
   async function salvar() {
     if (!nome.trim()) return
     setSalvando(true); setErro(null)
-    if (selecionado) {
-      const { error } = await supabase.from('destinatarios').update({ nome: nome.trim() }).eq('id', selecionado.id)
-      if (error) { setErro(error.message); setSalvando(false); return }
-      setFornecedores(prev => prev.map(f => f.id === selecionado.id ? { ...f, nome: nome.trim() } : f))
-    } else {
-      const { data, error } = await supabase.from('destinatarios')
-        .insert({ nome: nome.trim(), tipo: 'empresa' }).select('id, nome, ativo').single()
-      if (error) { setErro(error.message); setSalvando(false); return }
-      setFornecedores(prev => [...prev, data].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')))
-    }
+    const r = await salvarFornecedor(selecionado?.id ?? null, nome)
+    if (!r.ok) { setErro(r.erro); setSalvando(false); return }
+    if (selecionado) setFornecedores(prev => prev.map(f => f.id === selecionado.id ? r.data : f))
+    else setFornecedores(prev => [...prev, r.data].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')))
     setSalvando(false); setModal(false)
   }
 
   async function toggleAtivo(f: Fornecedor) {
     const novo = !f.ativo
-    await supabase.from('destinatarios').update({ ativo: novo }).eq('id', f.id)
+    const r = await definirFornecedorAtivo(f.id, novo)
+    if (!r.ok) { setErro(r.erro); return }
     setFornecedores(prev => prev.map(x => x.id === f.id ? { ...x, ativo: novo } : x))
   }
 

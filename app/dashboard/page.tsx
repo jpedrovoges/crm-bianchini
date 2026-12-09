@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { supabase } from '@/lib/supabase'
+import { carregarDashboard } from '@/app/actions/financeiro'
 import { useSession } from '@/app/dashboard/SessionProvider'
 
 type UltimoLancamento = {
@@ -44,18 +44,15 @@ export default function DashboardPage() {
   useEffect(() => {
     const dataHoje = toISO(hoje)
 
-    Promise.all([
-      supabase.from('pacientes').select('id', { count: 'exact', head: true }),
-      supabase.from('lancamentos').select('id', { count: 'exact', head: true }).eq('data', dataHoje),
-      supabase.from('lancamentos').select('valor').eq('tipo', 'receita').gte('data', iniciomes).lte('data', fimMes),
-      supabase.from('lancamentos').select('valor').eq('tipo', 'despesa').gte('data', iniciomes).lte('data', fimMes),
-      supabase.from('lancamentos').select('*, pacientes(nome)').order('data', { ascending: false }).order('created_at', { ascending: false }).limit(6),
-    ]).then(([pac, mov, rec, desp, ult]) => {
-      if (pac.count !== null) setTotalPacientes(pac.count)
-      if (mov.count !== null) setMovHoje(mov.count)
-      if (rec.data) setReceitaMes(rec.data.reduce((s, l) => s + l.valor, 0))
-      if (desp.data) setDespesaMes(desp.data.reduce((s, l) => s + l.valor, 0))
-      if (ult.data) setUltimos(ult.data as UltimoLancamento[])
+    // Recepção é redirecionada pro Movimento Diário (o servidor recusa).
+    if (session?.role !== 'admin' && session?.role !== 'gestor') return
+    carregarDashboard(dataHoje, iniciomes, fimMes).then(r => {
+      if (!r.ok) return
+      setTotalPacientes(r.data.totalPacientes)
+      setMovHoje(r.data.movHoje)
+      setReceitaMes(r.data.receitaMes)
+      setDespesaMes(r.data.despesaMes)
+      setUltimos(r.data.ultimos)
     })
   }, [])
 

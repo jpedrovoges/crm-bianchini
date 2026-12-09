@@ -1,8 +1,10 @@
-import { createClient } from '@supabase/supabase-js'
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 
-let _client: ReturnType<typeof createClient> | null = null
+// Cliente com a service role: ignora RLS. Só pode ser usado no servidor
+// (rotas de API e Server Actions), sempre depois de exigirSessao().
+let _client: SupabaseClient | null = null
 
-export function getSupabaseAdmin() {
+export function getSupabaseAdmin(): SupabaseClient {
   if (!_client) {
     _client = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,

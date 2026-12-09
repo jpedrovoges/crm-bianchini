@@ -5,14 +5,17 @@ import { useParams } from 'next/navigation'
 import Link from 'next/link'
 import { useSession } from '@/app/dashboard/SessionProvider'
 import {
-  calcularFechamentoMensal,
   laboratorioDoResultado,
-  buscarFechamento,
-  fecharMes,
-  reabrirMes,
   type FechamentoMensalResultado,
   type FechamentoRegistro,
 } from '@/lib/fechamentoMensal'
+import { calcularFechamento, fechamentoRegistrado, fecharMesDentista, reabrirMesDentista } from '@/app/actions/dentista'
+import type { Resultado } from '@/lib/server/sessao'
+
+function ou<T>(r: Resultado<T>): T {
+  if (!r.ok) throw new Error(r.erro)
+  return r.data
+}
 import FechamentoBreakdown from '../FechamentoBreakdown'
 
 const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro']
@@ -48,8 +51,8 @@ export default function FechamentoMesPage() {
     setLoading(true)
     setErro(null)
     Promise.all([
-      calcularFechamentoMensal(dentistaId, mes, ano, labDigitado ?? undefined),
-      buscarFechamento(dentistaId, mes, ano),
+      calcularFechamento(dentistaId, mes, ano, labDigitado ?? undefined).then(ou),
+      fechamentoRegistrado(dentistaId, mes, ano).then(ou),
     ])
       .then(([r, reg]) => {
         setResultado(r); setRegistro(reg)
@@ -83,7 +86,8 @@ export default function FechamentoMesPage() {
     if (!resultado || !session) return
     setProcessando(true)
     try {
-      await fecharMes(dentistaId, mes, ano, resultado, session.username)
+      // O servidor recalcula o resultado na hora de gravar.
+      ou(await fecharMesDentista(dentistaId, mes, ano, labDigitado ?? undefined))
       carregar()
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao fechar o mês')
@@ -97,7 +101,7 @@ export default function FechamentoMesPage() {
     if (!registro || !session) return
     setProcessando(true)
     try {
-      await reabrirMes(registro.id, session.username)
+      ou(await reabrirMesDentista(registro.id))
       carregar()
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao reabrir o mês')

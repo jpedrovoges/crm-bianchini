@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase'
+import { listarDentistasCadastro } from '@/app/actions/cadastros'
 
 type Usuario = {
   id: string
@@ -36,10 +36,10 @@ export default function AdminUsuariosPage() {
   useEffect(() => {
     Promise.all([
       fetch('/api/admin/usuarios').then(r => r.json()),
-      supabase.from('dentistas').select('id, nome').order('nome'),
-    ]).then(([users, { data: dents }]) => {
+      listarDentistasCadastro(),
+    ]).then(([users, dents]) => {
       if (Array.isArray(users)) setUsuarios(users)
-      if (dents) setDentistas(dents)
+      if (dents.ok) setDentistas(dents.data.map(d => ({ id: d.id, nome: d.nome })))
       setLoading(false)
     })
   }, [])
