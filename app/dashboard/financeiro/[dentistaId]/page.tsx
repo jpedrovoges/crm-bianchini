@@ -420,7 +420,7 @@ export default function DentistaFinanceiroPage() {
     <div>
       {/* ── Header ── */}
       <div className="mb-6">
-        <Link href="/dashboard/financeiro?aba=dentistas" className="text-xs nav-icon hover:text-[var(--text-2)] transition-colors inline-flex items-center gap-1 mb-3">
+        <Link href="/dashboard/financeiro/dentistas" className="text-xs nav-icon hover:text-[var(--text-2)] transition-colors inline-flex items-center gap-1 mb-3">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M15 18l-6-6 6-6"/></svg>
           Financeiro
         </Link>

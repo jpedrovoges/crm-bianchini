@@ -37,8 +37,9 @@ export async function proxy(req: NextRequest) {
   }
 
   if (session.role === 'recepcao') {
-    // /dashboard/financeiro: só a página principal (a tela limita à aba NF a Fazer)
-    const exacto = ['/dashboard', '/dashboard/change-password', '/dashboard/financeiro']
+    // Financeiro: só a aba NF a Fazer (e a raiz, que redireciona para ela).
+    // As demais abas também checam o perfil no próprio page.tsx.
+    const exacto = ['/dashboard', '/dashboard/change-password', '/dashboard/financeiro', '/dashboard/financeiro/nf-a-fazer']
     const comSubrotas = ['/dashboard/movimento-diario', '/dashboard/pacientes', '/dashboard/fornecedores', '/dashboard/celos']
     const ok = exacto.includes(pathname) || comSubrotas.some(p => pathname === p || pathname.startsWith(p + '/'))
     if (!ok) return NextResponse.redirect(new URL('/dashboard', req.url))

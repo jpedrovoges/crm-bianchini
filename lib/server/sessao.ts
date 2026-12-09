@@ -1,4 +1,5 @@
 import { cookies } from 'next/headers'
+import { redirect } from 'next/navigation'
 import { verifyToken, type Role, type SessionPayload } from '@/lib/auth'
 import { getSupabaseAdmin } from '@/lib/supabase-admin'
 
@@ -32,6 +33,22 @@ export async function exigirSessao(roles?: Role[]): Promise<Sessao> {
   if (roles && !roles.includes(u.role)) throw new SemPermissao()
 
   return { ...sessao, dentistaId: u.dentista_id }
+}
+
+// Guarda de página (Server Component): mesma checagem de exigirSessao(),
+// mas redireciona em vez de lançar. Fica no page.tsx de cada rota, não no
+// layout — layouts não re-renderizam na navegação entre rotas irmãs.
+// redirect() lança internamente, por isso fica fora do try.
+export async function exigirPagina(roles: Role[], destino = '/dashboard'): Promise<Sessao> {
+  let sessao: Sessao | null = null
+  try {
+    sessao = await exigirSessao()
+  } catch (e) {
+    if (!(e instanceof SemPermissao)) throw e
+  }
+  if (!sessao) redirect('/login')
+  if (!roles.includes(sessao.role)) redirect(destino)
+  return sessao
 }
 
 export const EQUIPE: Role[] = ['admin', 'gestor', 'recepcao']
