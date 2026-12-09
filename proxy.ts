@@ -25,8 +25,9 @@ export async function proxy(req: NextRequest) {
 
   if (session.role === 'dentista') {
     if (!session.dentistaId) return NextResponse.redirect(new URL('/login', req.url))
+    // Página própria + aba Celos (só leitura, filtrada no dentista)
     const allowed = `/dashboard/financeiro/${session.dentistaId}`
-    if (!pathname.startsWith(allowed)) {
+    if (!pathname.startsWith(allowed) && pathname !== '/dashboard/celos' && pathname !== '/dashboard/change-password') {
       return NextResponse.redirect(new URL(allowed, req.url))
     }
   }
@@ -38,7 +39,7 @@ export async function proxy(req: NextRequest) {
   if (session.role === 'recepcao') {
     // /dashboard/financeiro: só a página principal (a tela limita à aba NF a Fazer)
     const exacto = ['/dashboard', '/dashboard/change-password', '/dashboard/financeiro']
-    const comSubrotas = ['/dashboard/movimento-diario', '/dashboard/pacientes', '/dashboard/fornecedores']
+    const comSubrotas = ['/dashboard/movimento-diario', '/dashboard/pacientes', '/dashboard/fornecedores', '/dashboard/celos']
     const ok = exacto.includes(pathname) || comSubrotas.some(p => pathname === p || pathname.startsWith(p + '/'))
     if (!ok) return NextResponse.redirect(new URL('/dashboard', req.url))
   }

@@ -11,6 +11,8 @@ type SessionInfo = {
   dentistaId?: string | null
 }
 
+const IconCelos = <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v6M9 11h6"/></svg>
+
 const navItems = [
   {
     href: '/dashboard', label: 'Dashboard', roles: ['admin', 'gestor'] as Role[],
@@ -23,6 +25,14 @@ const navItems = [
   {
     href: '/dashboard/financeiro', label: 'Financeiro', roles: ['admin', 'gestor'] as Role[],
     icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>,
+  },
+  {
+    href: '/dashboard/faturamento', label: 'Faturamento', roles: ['admin', 'gestor'] as Role[],
+    icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M3 3v18h18"/><rect x="7" y="12" width="3" height="6" rx="0.5"/><rect x="12" y="8" width="3" height="10" rx="0.5"/><rect x="17" y="5" width="3" height="13" rx="0.5"/></svg>,
+  },
+  {
+    href: '/dashboard/celos', label: 'Plano Celos', roles: ['admin', 'gestor', 'recepcao'] as Role[],
+    icon: IconCelos,
   },
   {
     href: '/dashboard/financeiro', label: 'NF a Fazer', roles: ['recepcao'] as Role[],
@@ -163,6 +173,11 @@ export default function Sidebar({ session }: { session: SessionInfo }) {
             Minha página
           </Link>
         )}
+        <Link href="/dashboard/celos"
+          className={`nav-link ${pathname === '/dashboard/celos' ? 'nav-link-active' : ''}`}>
+          <span className={pathname === '/dashboard/celos' ? 'nav-icon-active' : 'nav-icon'}>{IconCelos}</span>
+          Plano Celos
+        </Link>
       </nav>
       {bottomMenu}
     </>
