@@ -39,17 +39,21 @@ function numerar<T extends { valor: number }>(l: T[]): T[] {
 
 // ── Leitura ──
 
-export async function dadosDentista(dentistaId: string) {
+// Nome e pagamentos em actions separadas: uma falha nos pagamentos não pode
+// deixar a página sem o nome do dentista no cabeçalho.
+export async function nomeDentista(dentistaId: string) {
   return executar(async () => {
     const { id } = await exigirLeituraDentista(dentistaId)
-    const [dent, pag] = await Promise.all([
-      db().from('dentistas').select('nome').eq('id', id).maybeSingle(),
-      db().from('pagamentos_dentistas').select('*').eq('dentista_id', id).order('data', { ascending: false }),
-    ])
-    return {
-      nome: (checar(dent) as { nome: string } | null)?.nome ?? null,
-      pagamentos: numerar(checar(pag) as { id: string; dentista_id: string; valor: number; data: string; forma: string; descricao: string | null; created_at: string }[]),
-    }
+    const dent = checar(await db().from('dentistas').select('nome').eq('id', id).maybeSingle()) as { nome: string } | null
+    return dent?.nome ?? null
+  })
+}
+
+export async function pagamentosDentista(dentistaId: string) {
+  return executar(async () => {
+    const { id } = await exigirLeituraDentista(dentistaId)
+    const pag = await db().from('pagamentos_dentistas').select('*').eq('dentista_id', id).order('data', { ascending: false })
+    return numerar(checar(pag) as { id: string; dentista_id: string; valor: number; data: string; forma: string; descricao: string | null; created_at: string }[])
   })
 }
 

@@ -13,7 +13,7 @@ import {
 import FechamentoBreakdown from './FechamentoBreakdown'
 import { parseParcela } from '@/lib/lancamentoValor'
 import {
-  dadosDentista, lancamentosDentista, repassesDosLancamentos, repassesRecebidos as buscarRepassesRecebidos,
+  nomeDentista, pagamentosDentista, lancamentosDentista, repassesDosLancamentos, repassesRecebidos as buscarRepassesRecebidos,
   despesasDoResponsavel, fechamentoRegistrado, calcularFechamento, salvarDespesaResponsavel,
   excluirLancamentosDentista, salvarValorLancamento, salvarPagamentoDentista, excluirPagamentoDentista,
   adicionarRepasse as adicionarRepasseAction, removerRepasse as removerRepasseAction,
@@ -212,12 +212,18 @@ export default function DentistaFinanceiroPage() {
   }, [dentistaId, mes, ano, periodo, lancamentos, repasses])
 
   useEffect(() => {
-    dadosDentista(dentistaId).then(r => {
-      if (!r.ok) return
-      if (r.data.nome) setDentistaNome(r.data.nome)
-      setPagamentos(r.data.pagamentos)
+    nomeDentista(dentistaId).then(r => {
+      if (r.ok && r.data) setDentistaNome(r.data)
+      else if (!r.ok) console.error('Falha ao carregar o nome do dentista:', r.erro)
+    })
+    pagamentosDentista(dentistaId).then(r => {
+      if (r.ok) setPagamentos(r.data)
+      else console.error('Falha ao carregar os pagamentos do dentista:', r.erro)
     })
   }, [dentistaId])
+
+  // Reserva: se o nome não veio, usa o da lista de dentistas ativos.
+  const nomeExibido = dentistaNome ?? listaDentistas.find(d => d.id === dentistaId)?.nome ?? null
 
   useEffect(() => {
     listarDentistasAtivos().then(r => { if (r.ok) setListaDentistas(r.data) })
@@ -426,13 +432,13 @@ export default function DentistaFinanceiroPage() {
         </Link>
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-3">
-            {dentistaNome && (
-              <div className={`w-9 h-9 rounded-full flex items-center justify-center text-sm font-semibold flex-shrink-0 ${corAvatar(dentistaNome)}`}>
-                {iniciais(dentistaNome)}
+            {nomeExibido && (
+              <div className={`w-9 h-9 rounded-full flex items-center justify-center text-sm font-semibold flex-shrink-0 ${corAvatar(nomeExibido)}`}>
+                {iniciais(nomeExibido)}
               </div>
             )}
             <div>
-              <h1 className="page-title">{dentistaNome ?? '...'}</h1>
+              <h1 className="page-title">{nomeExibido ?? '...'}</h1>
               <p className="page-subtitle">Movimento financeiro</p>
             </div>
           </div>
@@ -1153,7 +1159,7 @@ export default function DentistaFinanceiroPage() {
         <div className="mt-8">
           <ImportarCelos
             dentistaId={dentistaId}
-            dentistaNome={dentistaNome ?? ''}
+            dentistaNome={nomeExibido ?? ''}
             mes={mes}
             ano={ano}
             onImportado={() => setRefreshKey(k => k + 1)}
